@@ -2721,6 +2721,51 @@ class InvoiceResource extends BaseInvoiceResource
                             return redirect()->to(InvoiceResource::getUrl('edit', ['record' => $final]));
                         }),
 
+                    // Pembayaran yang salah catat: transaksi rekeningnya dihapus dan tagihan terbuka lagi.
+                    Tables\Actions\Action::make('cancelPayment')
+                        ->label('Batalkan pembayaran')
+                        ->icon('heroicon-m-arrow-uturn-left')
+                        ->color('danger')
+                        ->authorize('update')
+                        ->visible(fn (Invoice $record) => $record->type === 'sale' && (float) $record->paid > 0)
+                        ->modalHeading('Batalkan pembayaran')
+                        ->modalDescription('Transaksi rekeningnya dihapus, saldo rekening dihitung ulang, dan invoice kembali belum lunas sebesar nominal itu. Pembayaran dari /mutasi bisa dicatat ulang dari bot.')
+                        ->modalSubmitActionLabel('Batalkan pembayaran')
+                        ->form([
+                            Forms\Components\Select::make('entry')
+                                ->label('Pembayaran')
+                                ->options(fn (Invoice $record) => InvoicePayment::cancellable($record))
+                                ->helperText(fn (Invoice $record) => InvoicePayment::cancellable($record) === []
+                                    ? 'Tidak ada pembayaran yang tercatat sebagai transaksi rekening di invoice ini.' : null)
+                                ->required(),
+                            Forms\Components\Textarea::make('reason')
+                                ->label('Alasan')
+                                ->placeholder('Mis. salah pilih invoice, nominal salah ketik')
+                                ->rows(2)
+                                ->maxLength(500)
+                                ->required(),
+                        ])
+                        ->action(function (array $data, Invoice $record) {
+                            [$kind, $id] = explode(':', $data['entry']) + [1 => 0];
+
+                            try {
+                                $kind === 'withholding'
+                                    ? app(InvoicePayment::class)->cancelWithholding($record, (int) $id, auth()->user(), $data['reason'])
+                                    : app(InvoicePayment::class)->cancel($record, (int) $id, auth()->user(), $data['reason']);
+                            } catch (InvoicePaymentException $e) {
+                                Notification::make()->title('Gagal')->body($e->getMessage())->danger()->send();
+
+                                return;
+                            }
+
+                            $record->refresh();
+                            Notification::make()
+                                ->title('Pembayaran dibatalkan')
+                                ->body('Sisa tagihan sekarang ' . \App\Helpers\Money::rupiah(InvoicePayment::remaining($record)) . '.')
+                                ->success()
+                                ->send();
+                        }),
+
                     /*
                     |--------------------------------------------------------------------------
                     | PROJECT
