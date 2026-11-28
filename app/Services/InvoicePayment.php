@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\InvoicePaymentException;
+use App\Models\BankMutation;
 use App\Models\Invoice;
 use App\Models\PaymentAccount;
 use App\Models\Transaction;
@@ -142,5 +143,152 @@ class InvoicePayment
 
             return $invoice;
         });
+    }
+
+    /**
+     * Pembayaran dan potongan pajak yang bisa dibatalkan, untuk pilihan di ERP:
+     * ['payment:ID' | 'withholding:ID' => keterangan].
+     *
+     * @return array<string, string>
+     */
+    public static function cancellable(Invoice $invoice): array
+    {
+        $payments = Transaction::with('paymentAccount')
+            ->where('reference_type', Transaction::REFERENCE_INVOICE)
+            ->where('reference_id', $invoice->id)
+            ->where('type', Transaction::TYPE_IN)
+            ->orderBy('transaction_date')->orderBy('id')
+            ->get()
+            ->mapWithKeys(fn (Transaction $t) => ['payment:' . $t->id => $t->transaction_date?->translatedFormat('j M Y')
+                . ' · Rp ' . number_format((float) $t->amount, 0, ',', '.') . ' · ' . ($t->paymentAccount?->name ?? 'rekening terhapus')
+                . (str_contains((string) $t->description, '(' . \App\Services\BankStatement\MutationRecorder::SOURCE . ')') ? ' (dari mutasi)' : '')]);
+
+        $withholdings = $invoice->invoiceMetas()->where('key', 'withholding')->orderBy('id')->get()
+            ->mapWithKeys(fn ($meta) => ['withholding:' . $meta->id => $meta->created_at?->translatedFormat('j M Y')
+                . ' · Potongan pajak klien Rp ' . number_format((float) $meta->value, 0, ',', '.')]);
+
+        return $payments->union($withholdings)->all();
+    }
+
+    /**
+     * Batalkan pembayaran yang salah catat: transaksi rekeningnya dihapus
+     * (saldo dihitung ulang) dan tagihan terbuka lagi sebesar nominal itu.
+     * Bila dicatat lewat /mutasi, baris mutasinya dilepas supaya bisa
+     * dicocokkan ulang, bersama potongan PPh yang ikut dicatat dengannya.
+     *
+     * @throws InvoicePaymentException
+     */
+    public function cancel(Invoice $invoice, int $transactionId, User $by, string $reason): Invoice
+    {
+        return DB::transaction(function () use ($invoice, $transactionId, $by, $reason) {
+            $invoice = Invoice::lockForUpdate()->find($invoice->getKey());
+            $payment = $invoice ? Transaction::lockForUpdate()
+                ->whereKey($transactionId)
+                ->where('reference_type', Transaction::REFERENCE_INVOICE)
+                ->where('reference_id', $invoice->id)
+                ->where('type', Transaction::TYPE_IN)
+                ->first() : null;
+
+            if (! $payment) {
+                throw new InvoicePaymentException('Pembayaran ini tidak ada di invoice tersebut (mungkin sudah dibatalkan).');
+            }
+
+            $amount   = round((float) $payment->amount, 2);
+            $account  = $payment->paymentAccount;
+            $withheld = $this->releaseMutation($payment);
+
+            $payment->delete();
+            $account?->syncBalanceFromTransactions();
+            $this->forgetMeta($invoice, 'payments', $amount);
+
+            // Potongan dari mutasi yang sama ikut dibatalkan, kecuali sudah dibatalkan sendiri.
+            $withheld = $withheld > 0 && $this->forgetMeta($invoice, 'withholding', $withheld) ? $withheld : 0;
+
+            return $this->reopen($invoice, $amount + $withheld, 'Pembayaran Rp ' . number_format($amount, 0, ',', '.')
+                . ' (' . ($account?->name ?? 'rekening terhapus') . ', ' . $payment->transaction_date?->format('d/m/Y') . ')'
+                . ($withheld > 0 ? ' dan potongan pajak Rp ' . number_format($withheld, 0, ',', '.') : ''), $by, $reason);
+        });
+    }
+
+    /**
+     * Batalkan potongan pajak klien yang salah catat; tagihan terbuka lagi sebesar potongan itu.
+     *
+     * @throws InvoicePaymentException
+     */
+    public function cancelWithholding(Invoice $invoice, int $metaId, User $by, string $reason): Invoice
+    {
+        return DB::transaction(function () use ($invoice, $metaId, $by, $reason) {
+            $invoice = Invoice::lockForUpdate()->find($invoice->getKey());
+            $meta    = $invoice?->invoiceMetas()->where('key', 'withholding')->whereKey($metaId)->first();
+
+            if (! $meta) {
+                throw new InvoicePaymentException('Potongan pajak ini tidak ada di invoice tersebut (mungkin sudah dibatalkan).');
+            }
+
+            $amount = round((float) $meta->value, 2);
+            $meta->delete();
+
+            return $this->reopen($invoice, $amount, 'Potongan pajak Rp ' . number_format($amount, 0, ',', '.'), $by, $reason);
+        });
+    }
+
+    /** Kurangi yang sudah dibayar, hitung ulang statusnya, dan catat siapa serta alasannya. */
+    private function reopen(Invoice $invoice, float $amount, string $what, User $by, string $reason): Invoice
+    {
+        $paid = max(round((float) $invoice->paid - $amount, 2), 0);
+
+        $invoice->update([
+            'paid'   => $paid,
+            // Invoice yang dibatalkan tetap dibatalkan; selain itu kembali menunggu pembayaran.
+            'status' => match (true) {
+                $invoice->status === 'cancelled'         => 'cancelled',
+                $paid >= round($invoice->amountDue(), 2) => 'paid',
+                $paid > 0                                => 'partial',
+                default                                  => 'pending',
+            },
+        ]);
+
+        $invoice->invoiceLogs()->create([
+            'log'  => "{$what} dibatalkan By: {$by->name}. Alasan: {$reason}",
+            'type' => 'payment',
+        ]);
+
+        return $invoice;
+    }
+
+    /** Hapus satu catatan meta bernominal sama; false bila tidak ada. */
+    private function forgetMeta(Invoice $invoice, string $key, float $amount): bool
+    {
+        $meta = $invoice->invoiceMetas()->where('key', $key)->orderByDesc('id')->get()
+            ->first(fn ($meta) => round((float) $meta->value, 2) === $amount);
+
+        return (bool) $meta?->delete();
+    }
+
+    /**
+     * Lepas pembayaran dari baris /mutasi-nya. Baris yang tidak lagi membayar
+     * apa pun dihapus, jadi bisa dicocokkan dan dicatat ulang dari /mutasi.
+     *
+     * @return float potongan pajak yang dicatat bersama pembayaran ini
+     */
+    private function releaseMutation(Transaction $payment): float
+    {
+        $matches = fn (array $target) => (int) ($target['transaction_id'] ?? 0) === $payment->id;
+
+        // Dicari per rekening dan tanggal (tanggal transaksi = tanggal mutasi), tanpa query JSON yang beda di tiap database.
+        $mutation = BankMutation::where('payment_account_id', $payment->payment_account_id)
+            ->whereDate('mutation_date', $payment->transaction_date)
+            ->lockForUpdate()
+            ->get()
+            ->first(fn (BankMutation $m) => collect($m->targets)->contains($matches));
+
+        if (! $mutation) {
+            return 0;
+        }
+
+        [$released, $kept] = collect($mutation->targets)->partition($matches);
+        $kept->isEmpty() ? $mutation->delete() : $mutation->update(['targets' => $kept->values()->all()]);
+
+        return round((float) ($released->first()['withholding'] ?? 0), 2);
     }
 }
