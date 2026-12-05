@@ -245,6 +245,79 @@ class RealisasiPageTest extends TestCase
         $this->assertSame(1, $advance->realizasis()->count());
     }
 
+    public function test_pemilik_mengganti_tulisan_dan_bukti_batch(): void
+    {
+        Storage::fake('public');
+        // AI pembaca tanggal struk tidak menjawab: penyimpanan tetap jalan.
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response([], 500)]);
+        $owner   = $this->user('Staff');
+        $advance = $this->advance($owner, 1_000_000);
+        Storage::disk('public')->put('realisasi/tes/salah.jpg', 'jpg');
+        $batch = $this->batch($advance, 400_000, 'realisasi/tes/salah.jpg');
+        $batch->update(['notes' => 'Catatan lama']);
+        $item = $batch->items()->sole();
+        $old  = $item->files()->sole();
+        $this->actingAs($owner);
+
+        Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])
+            ->assertSeeHtml('Ubah batch #1')
+            ->call('openEditBatch', $batch->id)
+            ->assertSet('batchItems.0.name', 'Material')
+            ->assertSet('batchNotes', 'Catatan lama')
+            ->assertSee('Simpan perubahan')
+            ->set('batchNotes', 'Pasang booth hari kedua')
+            ->set('batchItems.0.name', 'Triplek 9 mm')
+            ->set('batchItems.0.description', '10 lembar')
+            ->set('batchItems.0.receipt_date', today()->toDateString())
+            ->set('batchItems.0.price', 9_999_999) // nominal tidak ikut diubah lewat sini
+            ->call('removeBatchFile', $old->id)
+            ->set('uploadedFiles', [\Illuminate\Http\UploadedFile::fake()->create('nota-baru.pdf', 20, 'application/pdf')])
+            ->call('saveBatch')
+            ->assertNotified('Batch #1 diperbarui')
+            ->assertSee('Pasang booth hari kedua')
+            ->assertSee('Triplek 9 mm');
+
+        $item->refresh();
+        $this->assertSame(['Triplek 9 mm', '10 lembar', today()->toDateString()], [$item->name, $item->description, $item->receipt_date->toDateString()]);
+        $this->assertEquals(400_000, $item->subtotal, 'Harga tetap.');
+        $this->assertEquals(400_000, app(RealisasiService::class)->getTotalRealisasi($advance));
+        $this->assertSame('Pasang booth hari kedua', $batch->fresh()->notes);
+
+        $this->assertSoftDeleted($old);
+        Storage::disk('public')->assertMissing('realisasi/tes/salah.jpg');
+        $new = $item->files()->sole();
+        $this->assertSame('nota-baru.pdf', $new->original_name);
+        Storage::disk('public')->assertExists($new->filepath);
+    }
+
+    public function test_batch_tidak_bisa_diubah_setelah_siap_diselesaikan_atau_selesai(): void
+    {
+        $owner   = $this->user('Staff');
+        $advance = $this->advance($owner, 1_000_000);
+        $batch   = $this->batch($advance, 400_000);
+
+        // Pemilik berhenti mengubah setelah Siap Diselesaikan; Finance masih bisa.
+        $advance->update(['status' => Advance::STATUS_READY_TO_CLOSE]);
+        $this->actingAs($owner);
+        Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])
+            ->call('openEditBatch', $batch->id)
+            ->assertSet('editingBatchId', null);
+        $this->actingAs($this->user('Finance'));
+        Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])
+            ->call('openEditBatch', $batch->id)
+            ->assertSet('editingBatchId', $batch->id);
+
+        $advance->update(['status' => Advance::STATUS_SELESAI]);
+        $this->actingAs($owner);
+        Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])
+            ->assertDontSeeHtml('Ubah batch #1')
+            ->set('editingBatchId', $batch->id)
+            ->set('batchItems', [['id' => $batch->items()->value('id'), 'name' => 'Diubah diam-diam', 'description' => '', 'quantity' => 1, 'price' => 400_000, 'receipt_date' => null, 'date_ai' => false]])
+            ->call('saveBatch');
+
+        $this->assertSame('Material', $batch->items()->value('name'));
+    }
+
     public function test_pengembalian_ditolak_untuk_advance_yang_belum_dicairkan(): void
     {
         $this->actingAs($this->user('Finance'));

@@ -96,6 +96,14 @@
                 <x-slot name="headerEnd">
                     <div class="flex items-center gap-2">
                         <span class="text-base font-semibold text-gray-950 dark:text-white" style="font-variant-numeric: tabular-nums;">{{ $rp($batch['total_amount']) }}</span>
+                        @if($canEdit)
+                            <x-filament::icon-button
+                                icon="heroicon-m-pencil-square"
+                                color="gray"
+                                label="Ubah batch #{{ $batch['batch_number'] }}"
+                                wire:click="openEditBatch({{ $batch['id'] }})"
+                            />
+                        @endif
                         @if($canDelete)
                             <x-filament::icon-button
                                 icon="heroicon-m-trash"
@@ -130,11 +138,25 @@
 
     {{-- Tambah batch --}}
     <x-filament::modal id="realisasi-batch" width="2xl" :close-by-clicking-away="false"
-                       heading="Tambah batch realisasi" description="Catat pengeluaran dari advance ini beserta bukti pembayarannya.">
+                       :heading="$editingBatchId ? 'Ubah batch' : 'Tambah batch realisasi'"
+                       :description="$editingBatchId ? 'Ganti tulisan dan bukti batch ini. Qty dan harga tidak berubah; untuk nominal yang salah, hapus batch lalu buat ulang.' : 'Catat pengeluaran dari advance ini beserta bukti pembayarannya.'">
         <form wire:submit="saveBatch" id="batchForm" class="flex flex-col gap-5">
             {{-- Bukti --}}
             <div x-data="{ dragging: false }">
-                <span class="rl-label">Bukti pengeluaran (struk, nota, invoice)</span>
+                <span class="rl-label">{{ $editingBatchId ? 'Tambah bukti baru' : 'Bukti pengeluaran (struk, nota, invoice)' }}</span>
+
+                {{-- Bukti lama batch yang diubah: dibuang saat disimpan. --}}
+                @if($editingBatchId && count($keptFiles = collect($batchFiles)->whereNotIn('id', $removedFileIds)))
+                    <ul class="mb-2 flex flex-col gap-1">
+                        @foreach($keptFiles as $file)
+                            <li class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200" wire:key="kept-file-{{ $file['id'] }}">
+                                <x-filament::icon :icon="$file['is_image'] ? 'heroicon-m-photo' : 'heroicon-m-document-text'" class="h-4 w-4 text-gray-400" />
+                                <span class="min-w-0 flex-1 truncate">{{ $file['original_name'] }}</span>
+                                <x-filament::icon-button icon="heroicon-m-x-mark" color="danger" size="sm" label="Buang {{ $file['original_name'] }}" wire:click="removeBatchFile({{ $file['id'] }})" />
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
                 <label for="file-upload" @class(['rl-drop']) :class="{ 'is-dragging': dragging }"
                        x-on:dragover.prevent="dragging = true"
                        x-on:dragleave.prevent="dragging = false"
@@ -167,7 +189,9 @@
             <div class="flex flex-col gap-2">
                 <div class="flex items-center justify-between">
                     <span class="text-sm font-semibold text-gray-950 dark:text-white">Pengeluaran</span>
-                    <x-filament::link tag="button" type="button" icon="heroicon-m-plus" wire:click="addBatchItem">Tambah item</x-filament::link>
+                    @unless($editingBatchId)
+                        <x-filament::link tag="button" type="button" icon="heroicon-m-plus" wire:click="addBatchItem">Tambah item</x-filament::link>
+                    @endunless
                 </div>
 
                 @foreach($batchItems as $index => $item)
@@ -176,7 +200,9 @@
                         @if(count($batchItems) > 1)
                             <div class="rl-form-head">
                                 <span>Item {{ $index + 1 }}</span>
-                                <x-filament::link tag="button" type="button" color="danger" size="sm" wire:click="removeBatchItem({{ $index }})">Hapus</x-filament::link>
+                                @unless($editingBatchId)
+                                    <x-filament::link tag="button" type="button" color="danger" size="sm" wire:click="removeBatchItem({{ $index }})">Hapus</x-filament::link>
+                                @endunless
                             </div>
                         @endif
 
@@ -187,6 +213,14 @@
                                     <x-filament::input id="item-name-{{ $index }}" type="text" wire:model="batchItems.{{ $index }}.name" placeholder="mis. Sewa lighting 2 set" />
                                 </x-filament::input.wrapper>
                             </div>
+                            @if($editingBatchId)
+                                <div class="span-all">
+                                    <label class="rl-label" for="item-desc-{{ $index }}">Keterangan</label>
+                                    <x-filament::input.wrapper>
+                                        <x-filament::input id="item-desc-{{ $index }}" type="text" wire:model="batchItems.{{ $index }}.description" />
+                                    </x-filament::input.wrapper>
+                                </div>
+                            @endif
                             <div>
                                 <label class="rl-label" for="item-date-{{ $index }}">Tanggal struk</label>
                                 <x-filament::input.wrapper>
@@ -196,13 +230,13 @@
                             <div>
                                 <label class="rl-label" for="item-qty-{{ $index }}">Qty</label>
                                 <x-filament::input.wrapper>
-                                    <x-filament::input id="item-qty-{{ $index }}" type="number" min="1" inputmode="numeric" wire:model.live.debounce.400ms="batchItems.{{ $index }}.quantity" />
+                                    <x-filament::input id="item-qty-{{ $index }}" type="number" min="1" inputmode="numeric" wire:model.live.debounce.400ms="batchItems.{{ $index }}.quantity" :disabled="(bool) $editingBatchId" />
                                 </x-filament::input.wrapper>
                             </div>
                             <div class="span-mobile">
                                 <label class="rl-label" for="item-price-{{ $index }}">Harga satuan</label>
                                 <x-filament::input.wrapper prefix="Rp">
-                                    <x-filament::input id="item-price-{{ $index }}" type="number" min="0" inputmode="numeric" placeholder="0" wire:model.live.debounce.400ms="batchItems.{{ $index }}.price" />
+                                    <x-filament::input id="item-price-{{ $index }}" type="number" min="0" inputmode="numeric" placeholder="0" wire:model.live.debounce.400ms="batchItems.{{ $index }}.price" :disabled="(bool) $editingBatchId" />
                                 </x-filament::input.wrapper>
                             </div>
                         </div>
@@ -235,7 +269,7 @@
         </form>
 
         <x-slot name="footerActions">
-            <x-filament::button type="submit" form-id="batchForm" wire:target="saveBatch">Simpan batch</x-filament::button>
+            <x-filament::button type="submit" form-id="batchForm" wire:target="saveBatch">{{ $editingBatchId ? 'Simpan perubahan' : 'Simpan batch' }}</x-filament::button>
             <x-filament::button color="gray" wire:click="closeBatchModal">Batal</x-filament::button>
         </x-slot>
     </x-filament::modal>
