@@ -39,6 +39,13 @@ class RealisasiAdvance extends Page
     /** @var array<int, array<string, mixed>> */
     public $batchItems = [];
 
+    /** Batch yang sedang diubah lewat modal yang sama; null = tambah batch baru. */
+    public ?int $editingBatchId = null;
+    /** @var array<int, array{id: int, original_name: string, is_image: bool}> bukti lama batch yang diubah */
+    public array $batchFiles = [];
+    /** @var int[] bukti lama yang dibuang saat disimpan */
+    public array $removedFileIds = [];
+
     /** @var array<string, bool> file unggahan yang tanggalnya sudah dibaca AI */
     public array $readFiles = [];
     /** @var UploadedFile|null */
@@ -222,6 +229,7 @@ class RealisasiAdvance extends Page
             'paidAt'     => $record->paid_at ?? $record->updated_at,
             'canAdd'     => $this->canChangeRealisasi() && $record->canRealisasi(),
             'canDelete'  => $this->isFinance() && AdvanceParallel::isOpen($record),
+            'canEdit'    => $this->canChangeRealisasi(),
             'parallel'   => $record->paysParallel() || ($record->status === Advance::STATUS_DISETUJUI && AdvanceParallel::allows($record)),
             'statusNote' => $this->statusNote(),
         ];
@@ -318,7 +326,7 @@ class RealisasiAdvance extends Page
 
     public function openBatchModal(): void
     {
-        $this->reset(['batchNotes', 'uploadedFiles', 'batchItems', 'readFiles']);
+        $this->reset(['batchNotes', 'uploadedFiles', 'batchItems', 'readFiles', 'editingBatchId', 'batchFiles', 'removedFileIds']);
         $this->batchItems = [self::emptyItem()];
         $this->showBatchModal = true;
         $this->dispatch('open-modal', id: 'realisasi-batch');
@@ -327,8 +335,46 @@ class RealisasiAdvance extends Page
     public function closeBatchModal(): void
     {
         $this->showBatchModal = false;
-        $this->reset(['batchNotes', 'uploadedFiles', 'batchItems']);
+        $this->reset(['batchNotes', 'uploadedFiles', 'batchItems', 'editingBatchId', 'batchFiles', 'removedFileIds']);
         $this->dispatch('close-modal', id: 'realisasi-batch');
+    }
+
+    /**
+     * Modal batch dalam mode ubah: tulisan (catatan, nama, keterangan, tanggal
+     * struk) dan bukti (buang yang lama, tambah yang baru). Qty dan harga tetap.
+     */
+    public function openEditBatch(int $batchId): void
+    {
+        if (! $this->canChangeRealisasi()) {
+            $this->refuseChange();
+
+            return;
+        }
+
+        $batch = Realisasi::with('items.files')->where('advance_id', $this->record->id)->findOrFail($batchId);
+
+        $this->reset(['uploadedFiles', 'readFiles', 'removedFileIds']);
+        $this->editingBatchId = $batch->id;
+        $this->batchNotes     = (string) $batch->notes;
+        $this->batchItems     = $batch->items->map(fn (RealisasiItem $item) => [
+            'id'           => $item->id,
+            'name'         => $item->name,
+            'description'  => (string) $item->description,
+            'quantity'     => (float) $item->quantity,
+            'price'        => (float) $item->price,
+            'receipt_date' => $item->receipt_date?->toDateString(),
+            'date_ai'      => false,
+        ])->all();
+        $this->batchFiles = $batch->items->flatMap->files->map(fn (RealisasiFile $file) => [
+            'id' => $file->id, 'original_name' => $file->original_name, 'is_image' => $file->isImage(),
+        ])->values()->all();
+        $this->showBatchModal = true;
+        $this->dispatch('open-modal', id: 'realisasi-batch');
+    }
+
+    public function removeBatchFile(int $fileId): void
+    {
+        $this->removedFileIds[] = $fileId;
     }
 
     public function removeUploadedFile(int $index): void
@@ -413,6 +459,12 @@ class RealisasiAdvance extends Page
             return;
         }
 
+        if ($this->editingBatchId) {
+            $this->updateBatch();
+
+            return;
+        }
+
         $validItems = array_filter($this->batchItems, fn($item) => !empty($item['name']) && $item['price'] > 0);
 
         if (empty($validItems)) {
@@ -431,19 +483,7 @@ class RealisasiAdvance extends Page
 
         try {
             DB::transaction(function () use (&$stored) {
-                $files = [];
-                foreach ($this->uploadedFiles as $file) {
-                    // Foto struk dirapikan seperti hasil scan; aslinya ikut disimpan.
-                    $data = (string) $file->get();
-                    $kept = app(ReceiptScanner::class)->store($data, (new \finfo(FILEINFO_MIME_TYPE))->buffer($data), 'realisasi/' . $this->record->id);
-                    $stored[] = $kept['path'];
-                    $files[] = [
-                        'original_name' => $file->getClientOriginalName(),
-                        'filepath' => $kept['path'],
-                        'filesize' => $kept['size'],
-                        'mime_type' => $kept['mime'],
-                    ];
-                }
+                $files = $this->storeUploads($stored);
 
                 $items = [];
                 foreach ($this->batchItems as $item) {
@@ -486,6 +526,70 @@ class RealisasiAdvance extends Page
                 ->icon('heroicon-o-x-circle')
                 ->send();
         }
+    }
+
+    private function updateBatch(): void
+    {
+        $items = collect($this->batchItems)->filter(fn ($item) => ! empty($item['id']));
+
+        if ($items->contains(fn ($item) => blank($item['name'] ?? null))) {
+            Notification::make()->title('Nama item wajib diisi')->warning()->send();
+
+            return;
+        }
+
+        $this->validateFiles(['uploadedFiles.*' => self::FILE_RULE]);
+
+        $stored = [];
+
+        try {
+            $batch = Realisasi::where('advance_id', $this->record->id)->findOrFail($this->editingBatchId);
+            (new RealisasiService())->updateBatch(
+                $batch,
+                $this->batchNotes,
+                $items->mapWithKeys(fn ($item) => [(int) $item['id'] => [
+                    'name'         => trim($item['name']),
+                    'description'  => $item['description'] ?? null,
+                    'receipt_date' => $item['receipt_date'] ?? null,
+                ]])->all(),
+                $this->storeUploads($stored),
+                array_map('intval', $this->removedFileIds),
+            );
+
+            $this->closeBatchModal();
+            $this->refreshStats();
+
+            Notification::make()->title('Batch #' . $batch->batch_number . ' diperbarui')->success()->icon('heroicon-o-check-circle')->send();
+        } catch (\Exception $e) {
+            ReceiptScanner::delete($stored);
+
+            Notification::make()->title('Batch gagal diperbarui')->body($e->getMessage())->danger()->icon('heroicon-o-x-circle')->send();
+        }
+    }
+
+    /**
+     * Simpan file unggahan (foto struk dirapikan seperti hasil scan; aslinya
+     * ikut disimpan). $stored menampung path-nya untuk dibersihkan bila gagal.
+     *
+     * @return array<int, array{original_name: string, filepath: string, filesize: int, mime_type: string}>
+     */
+    private function storeUploads(array &$stored): array
+    {
+        $files = [];
+
+        foreach ($this->uploadedFiles as $file) {
+            $data = (string) $file->get();
+            $kept = app(ReceiptScanner::class)->store($data, (new \finfo(FILEINFO_MIME_TYPE))->buffer($data), 'realisasi/' . $this->record->id);
+            $stored[] = $kept['path'];
+            $files[] = [
+                'original_name' => $file->getClientOriginalName(),
+                'filepath'      => $kept['path'],
+                'filesize'      => $kept['size'],
+                'mime_type'     => $kept['mime'],
+            ];
+        }
+
+        return $files;
     }
 
     public function deleteBatch(int $batchId): void

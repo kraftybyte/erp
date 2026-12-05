@@ -672,6 +672,50 @@ class RealisasiService
     }
 
     /**
+     * Ubah tulisan dan bukti satu batch: catatan, nama/keterangan/tanggal struk
+     * item, buang bukti lama, tambah bukti baru (ke item pertama, seperti saat
+     * batch dibuat). Nominal tidak berubah di sini, jadi total realisasi tetap.
+     *
+     * @param  array<int, array{name: string, description?: ?string, receipt_date?: ?string}>  $items  per id item
+     * @param  array<int, array>  $newFiles  file yang sudah disimpan, bentuk attachFiles()
+     * @param  int[]  $removeFileIds
+     */
+    public function updateBatch(Realisasi $batch, ?string $notes, array $items, array $newFiles = [], array $removeFileIds = []): void
+    {
+        if (! $batch->advance->isEditable()) {
+            throw new \InvalidArgumentException(self::ERROR_ADVANCE_COMPLETED);
+        }
+
+        $paths = [];
+
+        DB::transaction(function () use ($batch, $notes, $items, $newFiles, $removeFileIds, &$paths) {
+            $batch->update(['notes' => filled($notes) ? $notes : null]);
+
+            foreach ($batch->items as $item) {
+                if (isset($items[$item->id])) {
+                    $this->updateItem($item, [
+                        'name'         => $items[$item->id]['name'],
+                        'receipt_date' => $items[$item->id]['receipt_date'] ?? null,
+                    ]);
+                    // updateItem() mengabaikan null; keterangan yang dikosongkan memang dihapus.
+                    $item->update(['description' => filled($items[$item->id]['description'] ?? null) ? $items[$item->id]['description'] : null]);
+                }
+
+                foreach ($item->files->whereIn('id', $removeFileIds) as $file) {
+                    $paths[] = $file->filepath;
+                    $file->delete();
+                }
+            }
+
+            if ($newFiles !== [] && ($first = $batch->items->first())) {
+                $this->attachFiles($first, $newFiles);
+            }
+        });
+
+        ReceiptScanner::delete($paths);
+    }
+
+    /**
      * Get all batches for an advance with items and files
      *
      * @param Advance $advance
