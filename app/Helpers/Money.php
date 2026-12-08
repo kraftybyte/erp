@@ -26,6 +26,20 @@ class Money
         return 'Rp ' . number_format(abs((float) $amount), 0, ',', '.');
     }
 
+    /** Ringkas untuk dibaca sekilas: "Rp 950 rb", "Rp 12,4 jt", "Rp 1,2 M". */
+    public static function short(mixed $amount): string
+    {
+        $value = abs((float) $amount);
+        $one   = fn (float $n) => str_replace(',0', '', number_format($n, 1, ',', '.'));
+
+        return match (true) {
+            $value >= 999_950_000 => 'Rp ' . $one($value / 1e9) . ' M',
+            $value >= 999_500     => 'Rp ' . $one($value / 1e6) . ' jt',
+            $value >= 1_000       => 'Rp ' . number_format($value / 1e3, 0, ',', '.') . ' rb',
+            default               => self::rupiah($value),
+        };
+    }
+
     /** Dengan tanda: "Rp 1.250.000" atau "-Rp 1.250.000" (saldo, transaksi keluar). */
     public static function signed(mixed $amount): string
     {
