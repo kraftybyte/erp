@@ -14,9 +14,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\HtmlString;
 
 /**
- * Riwayat mutasi rekening yang dicatat lewat bot keuangan (/mutasi): baris
- * mutasinya dan invoice / expense / advance yang dibayar. Hanya dibaca;
- * pembatalan pembayaran tetap lewat halaman invoice/expense/advance-nya.
+ * Riwayat mutasi rekening yang dicatat lewat bot keuangan (/mutasi) atau
+ * halaman Unggah mutasi: baris mutasinya dan invoice / expense / advance
+ * yang dibayar. Riwayatnya hanya dibaca; pembatalan pembayaran tetap lewat
+ * halaman invoice/expense/advance-nya.
  */
 class BankMutationResource extends Resource
 {
@@ -112,7 +113,8 @@ class BankMutationResource extends Resource
     public static function getPages(): array
     {
         return [
-            'index' => Pages\ListBankMutations::route('/'),
+            'index'  => Pages\ListBankMutations::route('/'),
+            'upload' => Pages\UploadMutations::route('/upload'),
         ];
     }
 }
