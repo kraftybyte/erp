@@ -970,6 +970,60 @@ class BankStatementTest extends TestCase
     }
 
     // =================================================================
+    // Unggah dari ERP (Mutasi Rekening → Unggah mutasi)
+    // =================================================================
+
+    public function test_finance_mengunggah_mutasi_dari_erp_lalu_mencatat(): void
+    {
+        $finance = $this->user('Finance');
+        $budi    = $this->employee('Budiman', 'Santosa');
+        $invoice = $this->invoice(15_437_219);
+        $expense = $this->expense($budi, 487_313);
+        $advance = $this->advance($budi, 2_345_671);
+        // Dibayar dari tombol ERP tanggal 7; uangnya keluar tanggal 5.
+        app(\App\Services\Payout::class)->advance($advance, 2_345_671, $this->account, $finance, [], \Illuminate\Support\Carbon::parse('2026-11-07'));
+        $this->actingAs($finance);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $csv  = $this->klikBca([
+            ['03/11', 'TRSF E-BANKING CR 0311/FTSCY/WS95051 ' . strtoupper($this->client), 15_437_219, 'CR'],
+            ['04/11', 'TRSF E-BANKING DB 0411/FTFVA/WS95031 BUDIMAN SANTOSA', 487_313, 'DB'],
+            ['05/11', 'TRSF E-BANKING DB 0511/FTFVA/WS95031 BUDIMAN SANTOSA', 2_345_671, 'DB'],
+            ['06/11', 'TRSF E-BANKING CR 0611/FTSCY/WS95051 PENGIRIM TIDAK DIKENAL', 1_919_191, 'CR'],
+        ], opening: 5_000_000);
+        $page = \Livewire\Livewire::test(\App\Filament\Resources\BankMutationResource\Pages\UploadMutations::class)
+            ->set('data.files', [\Illuminate\Http\UploadedFile::fake()->createWithContent('mutasi.csv', $csv)])
+            ->call('read')
+            ->assertHasNoErrors()
+            ->assertSee(['Pasti', 'Sudah tercatat', 'Tanpa pasangan', $invoice->uuid])
+            ->assertSee('Catat 3 mutasi');
+
+        $this->assertSame($this->account->id, $page->get('accountId'), 'Rekening dikenali dari nomornya.');
+        $this->assertSame(['sure', 'sure', 'recorded', 'none'], array_column($page->get('results'), 'status'));
+        $this->assertSame('unpaid', $invoice->fresh()->status, 'Belum ada yang berubah sebelum Catat.');
+
+        // Hasil baca dikunci; pilihan untuk baris tanpa pasangan diabaikan.
+        $page->set('picks.3', '0')->call('record')->assertSee('3 mutasi dicatat');
+
+        $this->assertSame('paid', $invoice->fresh()->status);
+        $this->assertSame('Dibayarkan', $expense->fresh()->status);
+        $this->assertSame('2026-11-05', $advance->fresh()->paid_at->toDateString());
+        $this->assertSame(3, BankMutation::where('payment_account_id', $this->account->id)->count());
+        $this->assertSame(['duplicate', 'duplicate', 'duplicate', 'none'], array_column($page->get('results'), 'status'), 'Dicocokkan ulang setelah dicatat.');
+
+        $this->expectException(\Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException::class);
+        $page->set('results', []);
+    }
+
+    public function test_tanpa_izin_catat_mutasi_tidak_bisa_membuka_unggah_mutasi(): void
+    {
+        $this->actingAs($this->user('Staff'));
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        \Livewire\Livewire::test(\App\Filament\Resources\BankMutationResource\Pages\UploadMutations::class)->assertForbidden();
+    }
+
+    // =================================================================
     // Helper
     // =================================================================
 

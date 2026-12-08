@@ -108,6 +108,26 @@ class PaymentAccount extends Model
     }
 
     /**
+     * Rekening ERP dari nomor rekening di file mutasi; satu-satunya rekening
+     * aktif bila nomornya tidak tertera. Null bila harus dipilih.
+     */
+    public static function forStatement(?string $number): ?self
+    {
+        $accounts = self::active()->orderBy('name')->get();
+        $digits   = preg_replace('/\D/', '', (string) $number);
+
+        if ($digits === '') {
+            return $accounts->count() === 1 ? $accounts->first() : null;
+        }
+
+        return $accounts->first(function (self $account) use ($digits) {
+            $own = preg_replace('/\D/', '', (string) $account->account_number);
+
+            return $own !== '' && ($own === $digits || (strlen($own) >= 6 && strlen($digits) >= 6 && (str_ends_with($own, $digits) || str_ends_with($digits, $own))));
+        });
+    }
+
+    /**
      * Static method to sync all accounts
      */
     public static function syncAllBalances(): void

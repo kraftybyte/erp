@@ -221,7 +221,7 @@ class BankStatementFlow
             'skipped'   => [],
         ];
 
-        $account = $this->detectAccount($statement['account_number'] ?? null);
+        $account = PaymentAccount::forStatement($statement['account_number'] ?? null);
 
         if (! $account) {
             $this->save($chatId, $state);
@@ -273,32 +273,6 @@ class BankStatementFlow
     // =================================================================
     // Rekening
     // =================================================================
-
-    /**
-     * Rekening ERP dari nomor rekening di mutasi; satu-satunya rekening aktif
-     * bila nomornya tidak tertera. Null bila harus dipilih.
-     */
-    private function detectAccount(?string $number): ?PaymentAccount
-    {
-        $accounts = PaymentAccount::active()->orderBy('name')->get();
-        $digits   = preg_replace('/\D/', '', (string) $number);
-
-        if ($digits !== '') {
-            $match = $accounts->first(function (PaymentAccount $account) use ($digits) {
-                $own = preg_replace('/\D/', '', (string) $account->account_number);
-
-                return $own !== '' && ($own === $digits || (strlen($own) >= 6 && strlen($digits) >= 6 && (str_ends_with($own, $digits) || str_ends_with($digits, $own))));
-            });
-
-            if ($match) {
-                return $match;
-            }
-
-            return null;
-        }
-
-        return $accounts->count() === 1 ? $accounts->first() : null;
-    }
 
     private function askAccount(int|string $chatId, ?string $number): void
     {
