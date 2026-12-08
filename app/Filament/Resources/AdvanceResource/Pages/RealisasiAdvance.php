@@ -175,7 +175,7 @@ class RealisasiAdvance extends Page
                     . ' · realisasi Rp ' . number_format($this->totalRealisasi, 0, ',', '.')
                     . ' · disetujui Rp ' . number_format((float) $this->record->amount, 0, ',', '.') . '.')
                 ->form([
-                    Forms\Components\DatePicker::make('paid_at')->label('Tanggal pembayaran')->default(now())->required(),
+                    Forms\Components\DatePicker::make('paid_at')->label('Tanggal bayar')->default(now())->maxDate(now())->required(),
                     Forms\Components\TextInput::make('amount')
                         ->label('Nominal')
                         ->numeric()

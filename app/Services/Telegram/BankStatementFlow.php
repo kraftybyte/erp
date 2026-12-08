@@ -369,6 +369,7 @@ class BankStatementFlow
         $rows      = $state['rows'];
         $results   = $state['results'];
         $selected  = $this->selection($state);
+        $links     = $this->links($state);
         $pending   = $this->pendingReview($state);
         $count     = fn (string $status) => count(array_filter($results, fn ($result) => $result['status'] === $status));
         $sum       = fn (string $direction) => array_sum(array_map(fn ($row) => $row['direction'] === $direction ? $row['amount'] : 0, $rows));
@@ -424,8 +425,12 @@ class BankStatementFlow
             array_push($tail, ...$this->looseBlocks($rows, $results, $notBills));
         }
 
+        if ($links) {
+            $tail[] = '';
+            $tail[] = '🔗 <b>Sudah tercatat di ERP (' . count($links) . ')</b>: tidak dicatat lagi, tanggal bayarnya disamakan dengan tanggal mutasi.';
+        }
+
         $other = array_filter([
-            $count('recorded') ? "⏭ sudah tercatat di ERP {$count('recorded')}" : null,
             $count('duplicate') ? "♻️ sudah dicatat dari unggahan sebelumnya {$count('duplicate')}" : null,
             $count('fee') && empty($state['fees']) ? "🏦 biaya/bunga bank {$count('fee')}" : null,
             count($state['skipped']) ? '🚫 dilewati ' . count($state['skipped']) : null,
@@ -466,8 +471,8 @@ class BankStatementFlow
 
         $buttons = [];
 
-        if ($selected) {
-            $buttons[] = [['text' => '✅ Catat ' . count($selected) . ' mutasi', 'callback_data' => 'mut:ok']];
+        if ($selected || $links) {
+            $buttons[] = [['text' => '✅ Catat ' . (count($selected) + count($links)) . ' mutasi', 'callback_data' => 'mut:ok']];
         }
 
         if ($pending) {
@@ -895,8 +900,9 @@ class BankStatementFlow
     {
         $account  = PaymentAccount::find($state['account_id']);
         $selected = $this->selection($state);
+        $links    = $this->links($state);
 
-        if (! $account || ! $selected) {
+        if (! $account || (! $selected && ! $links)) {
             $this->showSummary($chatId, $messageId, $state);
 
             return;
@@ -907,21 +913,21 @@ class BankStatementFlow
         $this->telegram->removeButtons($chatId, $messageId);
 
         $items = [];
-        foreach ($selected as $index => $candidate) {
+        foreach ($selected + $links as $index => $candidate) {
             $items[] = ['row' => $state['rows'][$index], 'targets' => $state['results'][$index]['candidates'][$candidate]['targets']];
         }
 
         $outcome = $this->recorder->record($account, $user, $items, $state['upload']);
         $account->refresh();
 
-        $byType = collect($outcome['recorded'])->flatMap(fn ($item) => $item['targets'])->groupBy('type')->map->count();
+        $byType = collect($outcome['recorded'])->flatMap(fn ($item) => $item['targets'])->groupBy(fn ($target) => empty($target['linked']) ? $target['type'] : 'linked')->map->count();
         $closing = $state['statement']['closing'] ?? null;
 
         $lines = [
             '✅ <b>' . count($outcome['recorded']) . ' mutasi dicatat</b> ke rekening ' . e($account->name),
         ];
 
-        foreach (['invoice' => 'invoice dibayar', 'expense' => 'expense dibayarkan', 'advance' => 'advance dibayarkan', 'bank_fee' => 'biaya/pajak bank dicatat', 'bank_interest' => 'bunga bank dicatat'] as $type => $label) {
+        foreach (['invoice' => 'invoice dibayar', 'expense' => 'expense dibayarkan', 'advance' => 'advance dibayarkan', 'bank_fee' => 'biaya/pajak bank dicatat', 'bank_interest' => 'bunga bank dicatat', 'linked' => 'pembayaran yang sudah tercatat: tanggal bayarnya disamakan dengan mutasi'] as $type => $label) {
             if ($byType->get($type)) {
                 $lines[] = "• {$byType->get($type)} {$label}";
             }
@@ -967,7 +973,7 @@ class BankStatementFlow
 
         foreach (array_reverse($outcome['recorded'], true) as $number => $item) {
             foreach ($item['targets'] as $position => $target) {
-                if ($target['type'] === 'invoice') {
+                if ($target['type'] === 'invoice' && empty($target['linked'])) {
                     $after[$number][$position] = $later[$target['id']] ?? 0.0;
                     $later[$target['id']]      = ($later[$target['id']] ?? 0.0) + (float) $target['amount'] + (float) ($target['withholding'] ?? 0);
                 }
@@ -1046,6 +1052,21 @@ class BankStatementFlow
         }
 
         return $selected;
+    }
+
+    /**
+     * Baris yang sudah dicatat manual di ERP: saat Catat dikaitkan ke
+     * mutasinya supaya tanggal bayarnya ikut tanggal bank.
+     *
+     * @return array<int, int> indeks baris => indeks kandidat
+     */
+    private function links(array $state): array
+    {
+        return array_map(fn () => 0, array_filter(
+            $state['results'] ?? [],
+            fn ($result, $index) => $result['status'] === 'recorded' && ! empty($result['candidates']) && ! isset($state['skipped'][$index]),
+            ARRAY_FILTER_USE_BOTH
+        ));
     }
 
     /**
@@ -1423,6 +1444,12 @@ class BankStatementFlow
      */
     private function recordedLine(array $target, float $paidLater = 0.0): string
     {
+        if (! empty($target['linked'])) {
+            $what = $target['type'] === 'invoice' ? 'Invoice ' . e(Invoice::whereKey($target['id'])->value('uuid') ?? "#{$target['id']}") : ucfirst($target['type']) . ($target['id'] ? " #{$target['id']}" : '');
+
+            return "🔗 {$what}: sudah tercatat " . $this->rupiah($target['amount']) . ', tanggal bayar disamakan dengan mutasi';
+        }
+
         if (! isset($target['id'])) {
             return '➡️ ' . ($target['type'] === 'bank_interest' ? 'Bunga bank' : 'Biaya / pajak bank') . ' dicatat ' . $this->rupiah($target['amount']);
         }

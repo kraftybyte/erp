@@ -29,7 +29,8 @@ use Illuminate\Support\Collection;
  * - sure      satu pasangan, nominal sama dan nama/nomor cocok: ikut tombol Catat;
  * - review    ada kandidat tapi belum pasti: dipilih satu per satu;
  * - none      tidak ada kandidat;
- * - recorded  sudah ada transaksi senilai itu di rekening ini (dicatat manual di ERP);
+ * - recorded  sudah ada transaksi senilai itu di rekening ini (dicatat manual di ERP):
+ *             saat Catat dikaitkan ke mutasinya dan tanggalnya ikut tanggal bank;
  * - duplicate sudah dicatat dari unggahan mutasi sebelumnya;
  * - fee       biaya admin, pajak, atau bunga bank;
  * - other     bukan pembayaran tagihan: pengembalian dana atau salah transfer.
@@ -124,7 +125,7 @@ class MutationMatcher
 
             $results[$index] = match (true) {
                 $processed->has($row['key']) => $this->result('duplicate', note: 'Sudah dicatat dari unggahan mutasi sebelumnya.'),
-                isset($recorded[$index])      => $this->result('recorded', note: $recorded[$index]),
+                isset($recorded[$index])      => $this->recordedResult($recorded[$index]),
                 $this->isFee($row)            => $this->feeResult($row),
                 $other !== null               => $this->result('other', note: $other),
                 $row['direction'] === 'out'   => $this->classify($this->payoutCandidates($row, $payees)),
@@ -534,7 +535,7 @@ class MutationMatcher
      * hanya dipakai satu mutasi; yang namanya cocok dan tanggalnya terdekat
      * didahulukan. Lebih baik melewatkan daripada mencatat dua kali.
      *
-     * @return array<int, string> indeks baris => keterangan
+     * @return array<int, array{note: string, transaction: Transaction}> indeks baris => transaksinya
      */
     private function recordedTransactions(array $rows, PaymentAccount $account, Collection $processed): array
     {
@@ -581,11 +582,33 @@ class MutationMatcher
             }
 
             $used[$pair['transaction']->id] = true;
-            $result[$pair['row']]           = 'Sudah tercatat di ERP: ' . Text::short((string) $pair['transaction']->description, 70)
-                . ' (' . Carbon::parse($pair['transaction']->transaction_date)->locale('id')->translatedFormat('j M') . ').';
+            $result[$pair['row']]           = [
+                'note'        => 'Sudah tercatat di ERP: ' . Text::short((string) $pair['transaction']->description, 70)
+                    . ' (' . Carbon::parse($pair['transaction']->transaction_date)->locale('id')->translatedFormat('j M') . ').',
+                'transaction' => $pair['transaction'],
+            ];
         }
 
         return $result;
+    }
+
+    /**
+     * Pembayaran yang dicatat manual: tidak dicatat lagi, tapi saat Catat
+     * dikaitkan ke mutasinya (target "link") sehingga tanggalnya ikut bank.
+     *
+     * @param  array{note: string, transaction: Transaction}  $recorded
+     */
+    private function recordedResult(array $recorded): array
+    {
+        return $this->result('recorded', 0, [[
+            'targets'    => [['type' => 'link', 'transaction_id' => $recorded['transaction']->id, 'amount' => round((float) $recorded['transaction']->amount, 2)]],
+            'label'      => $recorded['note'],
+            'note'       => null,
+            'identity'   => true,
+            'days'       => null,
+            'confidence' => 100,
+            'reasons'    => [],
+        ]], $recorded['note']);
     }
 
     /**

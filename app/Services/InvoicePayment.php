@@ -273,14 +273,8 @@ class InvoicePayment
      */
     private function releaseMutation(Transaction $payment): float
     {
-        $matches = fn (array $target) => (int) ($target['transaction_id'] ?? 0) === $payment->id;
-
-        // Dicari per rekening dan tanggal (tanggal transaksi = tanggal mutasi), tanpa query JSON yang beda di tiap database.
-        $mutation = BankMutation::where('payment_account_id', $payment->payment_account_id)
-            ->whereDate('mutation_date', $payment->transaction_date)
-            ->lockForUpdate()
-            ->get()
-            ->first(fn (BankMutation $m) => collect($m->targets)->contains($matches));
+        $matches  = fn (array $target) => (int) ($target['transaction_id'] ?? 0) === $payment->id;
+        $mutation = BankMutation::holding($payment, lock: true);
 
         if (! $mutation) {
             return 0;

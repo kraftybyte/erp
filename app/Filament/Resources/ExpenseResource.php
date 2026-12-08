@@ -330,12 +330,19 @@ class ExpenseResource extends Resource
                                         ? $data['attachment_pay']->storeAs('payments', uniqid() . '-' . now()->format('d-m-Y') . '.' . $data['attachment_pay']->getClientOriginalExtension())
                                         : $data['attachment_pay'],
                                 ],
+                                \Illuminate\Support\Carbon::parse($data['paid_at']),
                             );
                         } catch (\App\Exceptions\PayoutException $e) {
                             throw ValidationException::withMessages(['payment_account_id' => $e->getMessage()]);
                         }
                     })
                     ->form([
+                        // Tanggal di bukti bayar, bukan hari tombol ini ditekan.
+                        Forms\Components\DatePicker::make('paid_at')
+                            ->label('Tanggal Bayar')
+                            ->default(now())
+                            ->maxDate(now())
+                            ->required(),
                         Forms\Components\TextInput::make('paid')
                             ->label('Nominal yang Dibayarkan')
                             ->numeric()
@@ -429,6 +436,10 @@ class ExpenseResource extends Resource
                         // Hanya expense yang sudah dibayarkan. Dulu tombolnya juga muncul pada
                         // expense Pending, sehingga bisa ditutup tanpa disetujui dan dibayar.
                         ->hidden(fn($record) => !auth()->user()->can('restore_expense', Expense::class) || $record->status !== 'Dibayarkan'),
+
+                    \App\Filament\Actions\ChangePaymentDateAction::table()
+                        ->authorize(fn () => auth()->user()->can('restore_expense', Expense::class))
+                        ->visible(fn (Expense $record) => in_array($record->status, ['Dibayarkan', 'Selesai'], true)),
 
                     Tables\Actions\ViewAction::make()->label('Detail'),
                     Tables\Actions\EditAction::make(),

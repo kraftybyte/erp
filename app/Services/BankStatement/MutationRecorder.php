@@ -3,6 +3,7 @@
 namespace App\Services\BankStatement;
 
 use App\Exceptions\InvoicePaymentException;
+use App\Exceptions\PaymentDateException;
 use App\Exceptions\PayoutException;
 use App\Models\Advance;
 use App\Models\BankMutation;
@@ -12,6 +13,7 @@ use App\Models\PaymentAccount;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\InvoicePayment;
+use App\Services\PaymentDate;
 use App\Services\Payout;
 use App\Services\ProformaConversion;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -23,7 +25,9 @@ use Illuminate\Support\Str;
 /**
  * Mencatat mutasi yang sudah dipastikan Finance: pembayaran invoice lewat
  * InvoicePayment, expense/advance lewat Payout (jalur yang sama dengan ERP),
- * dengan tanggal transaksi = tanggal mutasi.
+ * dengan tanggal transaksi = tanggal mutasi. Pembayaran yang sudah dicatat
+ * manual di ERP tidak dicatat lagi, tetapi dikaitkan ke mutasinya dan
+ * tanggalnya disamakan dengan tanggal bank.
  *
  * Setiap mutasi dicatat dalam satu transaksi database bersama baris
  * bank_mutations-nya; sidik jari mutasi unik per rekening, jadi tombol yang
@@ -35,7 +39,7 @@ class MutationRecorder
 {
     public const SOURCE = 'mutasi rekening';
 
-    public function __construct(private InvoicePayment $payments, private Payout $payout, private ProformaConversion $proformas) {}
+    public function __construct(private InvoicePayment $payments, private Payout $payout, private ProformaConversion $proformas, private PaymentDate $dates) {}
 
     /**
      * @param  array<int, array{row: array, targets: array<int, array{type: string, id: int, amount: float}>}>  $items
@@ -51,7 +55,7 @@ class MutationRecorder
                 $recorded[] = DB::transaction(fn () => $this->recordOne($account, $by, $item, $upload));
             } catch (UniqueConstraintViolationException) {
                 $failed[] = ['row' => $item['row'], 'reason' => 'Mutasi ini sudah pernah dicatat.'];
-            } catch (InvoicePaymentException|PayoutException $e) {
+            } catch (InvoicePaymentException|PayoutException|PaymentDateException $e) {
                 $failed[] = ['row' => $item['row'], 'reason' => $e->getMessage()];
             } catch (ModelNotFoundException) {
                 $failed[] = ['row' => $item['row'], 'reason' => 'Invoice/pengajuannya tidak ditemukan (mungkin baru dihapus).'];
@@ -84,6 +88,12 @@ class MutationRecorder
         $targets   = [];
 
         foreach ($item['targets'] as $target) {
+            if ($target['type'] === 'link') {
+                $targets[] = $this->link($account, (int) $target['transaction_id'], $date);
+
+                continue;
+            }
+
             if (in_array($target['type'], ['bank_fee', 'bank_interest'], true)) {
                 $targets[] = $target + ['transaction_id' => $this->bankCharge($account, $by, $mutation, $target, $row, $date)];
 
@@ -119,6 +129,30 @@ class MutationRecorder
         $mutation->update(['targets' => $targets]);
 
         return ['row' => $row, 'targets' => $targets];
+    }
+
+    /**
+     * Pembayaran yang sudah dicatat manual: tanggalnya disamakan dengan
+     * mutasi dan transaksinya dicatat sebagai milik mutasi ini (seperti yang
+     * dicatat dari /mutasi), jadi tanggalnya tidak bisa diubah lagi dari ERP.
+     */
+    private function link(PaymentAccount $account, int $transactionId, Carbon $date): array
+    {
+        $payment = Transaction::where('payment_account_id', $account->id)->lockForUpdate()->findOrFail($transactionId);
+
+        if (BankMutation::holding($payment)) {
+            throw new PaymentDateException('Pembayaran yang sudah tercatat ini sudah dikaitkan ke mutasi lain.');
+        }
+
+        $this->dates->move($payment, $date);
+
+        return [
+            'type'           => $payment->reference_type ?? Transaction::REFERENCE_MANUAL,
+            'id'             => $payment->reference_id,
+            'amount'         => (float) $payment->amount,
+            'transaction_id' => $payment->id,
+            'linked'         => true,
+        ];
     }
 
     /**

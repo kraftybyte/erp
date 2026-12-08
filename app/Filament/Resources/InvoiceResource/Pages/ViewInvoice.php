@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\InvoiceResource\Pages;
 
 use Filament\Resources\Pages\ViewRecord;
+use App\Filament\Actions\ChangePaymentDateAction;
 use App\Filament\Actions\ProjectFromInvoiceAction;
 use App\Filament\Resources\InvoiceResource;
 use App\Models\Deal;
@@ -26,6 +27,9 @@ class ViewInvoice extends ViewRecord
                 ->url(fn () => route('invoices.download', $this->record))
                 ->openUrlInNewTab(),
             ProjectFromInvoiceAction::page(),
+            ChangePaymentDateAction::page()
+                ->authorize('update')
+                ->visible(fn () => $this->record->type === 'sale' && (float) $this->record->paid > 0),
         ];
     }
 

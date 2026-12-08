@@ -479,6 +479,32 @@ class BankStatementTest extends TestCase
         $this->assertStringContainsString('Sudah tercatat di ERP', $result['note']);
     }
 
+    public function test_pembayaran_yang_dicatat_manual_dikaitkan_dan_tanggalnya_ikut_mutasi(): void
+    {
+        $finance = $this->user('Finance');
+        $advance = $this->advance($this->employee('Budiman', 'Santosa'), 2_345_671);
+        // Tombol Bayar di ERP ditekan tanggal 7; uangnya keluar dari bank tanggal 4.
+        app(\App\Services\Payout::class)->advance($advance, 2_345_671, $this->account, $finance, [], \Illuminate\Support\Carbon::parse('2026-11-07'));
+
+        $this->sendDocument($this->klikBca([
+            ['04/11', 'TRSF E-BANKING DB 0411/FTFVA/WS95031 BUDIMAN SANTOSA', 2_345_671, 'DB'],
+        ], opening: 3_000_000));
+
+        $this->assertStringContainsString('🔗 <b>Sudah tercatat di ERP (1)</b>', $this->lastText());
+        $this->assertButton('mut:ok');
+        $this->send($this->tap('mut:ok'));
+
+        $this->assertStringContainsString('1 pembayaran yang sudah tercatat', $this->lastText());
+        $payment = Transaction::where('reference_type', 'advance')->where('reference_id', $advance->id)->sole();
+        $this->assertSame('2026-11-04', $payment->transaction_date->toDateString(), 'Tidak dicatat dua kali; tanggalnya ikut bank.');
+        $this->assertSame('2026-11-04', $advance->fresh()->paid_at->toDateString());
+        $this->assertEquals(-2_345_671, $this->account->fresh()->current_balance);
+
+        $mutation = BankMutation::where('payment_account_id', $this->account->id)->sole();
+        $this->assertSame([$payment->id, true], [$mutation->targets[0]['transaction_id'], $mutation->targets[0]['linked']]);
+        $this->assertSame([], \App\Services\PaymentDate::options($advance), 'Tanggal dari mutasi tidak diubah dari ERP.');
+    }
+
     // =================================================================
     // Mencatat
     // =================================================================

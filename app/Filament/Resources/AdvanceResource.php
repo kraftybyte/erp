@@ -291,9 +291,11 @@ class AdvanceResource extends Resource
                         }
                     })
                     ->form([
+                        // Tanggal di bukti bayar, bukan hari tombol ini ditekan.
                         Forms\Components\DatePicker::make('paid_at')
-                            ->label('Tanggal Pembayaran')
+                            ->label('Tanggal Bayar')
                             ->default(now())
+                            ->maxDate(now())
                             ->required(),
                         Forms\Components\TextInput::make('paid')
                             ->label('Nominal yang Dibayarkan')
@@ -433,6 +435,10 @@ class AdvanceResource extends Resource
                         !Auth::user()?->can('restore_advance') ||
                         !in_array($record->status, ['Sedang di-Realisasi User'])
                     ),
+
+                    \App\Filament\Actions\ChangePaymentDateAction::table()
+                        ->authorize(fn () => auth()->user()->can('restore_advance', Advance::class))
+                        ->visible(fn (Advance $record) => (float) $record->paid > 0),
 
                     Tables\Actions\ViewAction::make()->label('Detail'),
                     Tables\Actions\EditAction::make(),
