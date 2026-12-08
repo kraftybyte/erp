@@ -54,7 +54,8 @@ class InvoiceExporter extends Exporter
             ->label('Tgl Jatuh Tempo'),
 
         ExportColumn::make('paid_at')
-            ->label('Tgl Lunas'),
+            ->label('Tgl Lunas')
+            ->state(fn (Invoice $record) => $record->status === 'paid' ? $record->paidDate()?->format('d/m/Y') : null),
     ];
 }
 

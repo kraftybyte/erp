@@ -1134,7 +1134,7 @@ class InvoiceResource extends BaseInvoiceResource
     {
         // Kolom "Customer / PIC" membaca $record->deal dan tombol Project membaca
         // $record->projects; tanpa eager load di sini tiap baris memicu query sendiri.
-        return parent::getEloquentQuery()->with(['deal', 'parentInvoice', 'projects:id,invoice_id']);
+        return parent::getEloquentQuery()->with(['deal', 'parentInvoice', 'projects:id,invoice_id'])->withMax('payments', 'transaction_date');
     }
 
     public static function table(
@@ -1527,6 +1527,15 @@ class InvoiceResource extends BaseInvoiceResource
                     ->sortable()
                     ->toggleable(),
 
+                // Tanggal uang masuk terakhir (lihat Invoice::paidDate()).
+                Tables\Columns\TextColumn::make('paid_date')
+                    ->label('Tgl Bayar')
+                    ->state(fn (Invoice $record) => $record->paidDate())
+                    ->date('Y-m-d')
+                    ->placeholder('-')
+                    ->sortable(query: fn (Builder $query, string $direction) => $query->orderBy('payments_max_transaction_date', $direction))
+                    ->toggleable(),
+
                 /*
                 |--------------------------------------------------------------------------
                 | TELEPHONE
@@ -1872,6 +1881,7 @@ class InvoiceResource extends BaseInvoiceResource
                     'invoicesItems',
                     'invoiceLogs',
                 ])
+                ->withMax('payments', 'transaction_date')
                 ->whereDate('date', '>=', $dateFrom)
                 ->whereDate('date', '<=', $dateTo)
                 ->orderBy('date')
@@ -2003,19 +2013,8 @@ class InvoiceResource extends BaseInvoiceResource
                             $invoice->uuid
                             ?: $invoice->id;
 
-                        /*
-                        |--------------------------------------------------------------------------
-                        | PAYMENT TERAKHIR
-                        |--------------------------------------------------------------------------
-                        */
-
-                        $lastPayment = $invoice
-                            ->invoiceLogs
-                            ->where('type', 'payment')
-                            ->sortByDesc('created_at')
-                            ->first();
-
-                        $paidDate = $lastPayment?->created_at;
+                        // Tanggal uang masuk (bisa dikoreksi), bukan kapan pembayarannya dicatat.
+                        $paidDate = $invoice->status === 'paid' ? $invoice->paidDate() : null;
 
                         /*
                         |--------------------------------------------------------------------------
@@ -2492,6 +2491,7 @@ class InvoiceResource extends BaseInvoiceResource
                                 'grand_total' => $ditagihkan,
                                 'paid' => $paid,
                                 'amount' => $amount,
+                                'paid_at' => now()->toDateString(),
                             ];
                         }
                     )
@@ -2562,6 +2562,12 @@ class InvoiceResource extends BaseInvoiceResource
                                 fn ($record) => max($record->amountDue() - (float) $record->paid, 0)
                             ),
 
+                        // Tanggal uang masuk (di bukti bayar), bukan hari tombol ini ditekan.
+                        Forms\Components\DatePicker::make('paid_at')
+                            ->label('Tanggal bayar')
+                            ->maxDate(now())
+                            ->required(),
+
                     ])
                     ->action(
                         function (array $data, Invoice $record) {
@@ -2572,7 +2578,8 @@ class InvoiceResource extends BaseInvoiceResource
                                     $record,
                                     (float) $data['amount'],
                                     PaymentAccount::findOrFail($data['payment_account_id']),
-                                    auth()->user()
+                                    auth()->user(),
+                                    Carbon::parse($data['paid_at']),
                                 );
                             } catch (InvoicePaymentException $e) {
                                 Notification::make()
@@ -2765,6 +2772,10 @@ class InvoiceResource extends BaseInvoiceResource
                                 ->success()
                                 ->send();
                         }),
+
+                    \App\Filament\Actions\ChangePaymentDateAction::table()
+                        ->authorize('update')
+                        ->visible(fn (Invoice $record) => $record->type === 'sale' && (float) $record->paid > 0),
 
                     /*
                     |--------------------------------------------------------------------------

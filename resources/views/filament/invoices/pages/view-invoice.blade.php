@@ -68,6 +68,9 @@
                                 <div><span class="iv-label">Tanggal</span><span class="iv-strong">{{ $date($invoice->created_at) }}</span></div>
                                 <div><span class="iv-label">Jatuh tempo</span><span class="iv-strong">{{ $date($invoice->due_date) }}</span></div>
                                 <div><span class="iv-label">Status</span><span class="iv-strong">{{ type_of($invoice->status, 'invoices', 'status')?->name ?? (filled($invoice->status) ? ucfirst($invoice->status) : '—') }}</span></div>
+                                @if((float) $invoice->paid > 0)
+                                    <div><span class="iv-label">Tanggal bayar</span><span class="iv-strong">{{ $date($invoice->paidDate()) }}</span></div>
+                                @endif
                             </div>
                         </div>
                     </div>

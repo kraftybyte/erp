@@ -40,4 +40,18 @@ class BankMutation extends Model
     {
         return $this->belongsTo(User::class, 'recorded_by');
     }
+
+    /**
+     * Mutasi yang mencatat transaksi ini. Tanggal transaksinya selalu sama
+     * dengan tanggal mutasi, jadi dicari per rekening dan tanggal, tanpa
+     * query JSON yang beda di tiap database.
+     */
+    public static function holding(Transaction $payment, bool $lock = false): ?self
+    {
+        return static::where('payment_account_id', $payment->payment_account_id)
+            ->whereDate('mutation_date', $payment->transaction_date)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get()
+            ->first(fn (self $mutation) => collect($mutation->targets)->contains(fn (array $target) => (int) ($target['transaction_id'] ?? 0) === $payment->id));
+    }
 }

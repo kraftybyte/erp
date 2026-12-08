@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Settings\GeneralSettings;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use TomatoPHP\FilamentInvoices\Models\Invoice as BaseInvoice;
@@ -163,6 +164,34 @@ class Invoice extends BaseInvoice
     public function childInvoices()
     {
         return $this->hasMany(Invoice::class, 'parent_invoice_id');
+    }
+
+    /**
+     * Uang masuk invoice ini: transaksi rekening, bertanggal hari uangnya diterima.
+     */
+    public function payments()
+    {
+        return $this->hasMany(Transaction::class, 'reference_id')
+            ->where('reference_type', Transaction::REFERENCE_INVOICE)
+            ->where('type', Transaction::TYPE_IN);
+    }
+
+    /**
+     * Tanggal bayar: uang masuk terakhir (bisa dikoreksi lewat "Ubah tanggal
+     * bayar"). Invoice lama yang lunas tanpa transaksi rekening memakai
+     * tanggal log pembayarannya.
+     */
+    public function paidDate(): ?Carbon
+    {
+        $date = array_key_exists('payments_max_transaction_date', $this->attributes)
+            ? $this->attributes['payments_max_transaction_date']
+            : $this->payments()->max('transaction_date');
+
+        if (! $date && $this->status === 'paid') {
+            $date = $this->invoiceLogs()->where('type', 'payment')->where('log', 'like', 'Paid %')->latest('id')->value('created_at');
+        }
+
+        return $date ? Carbon::parse($date) : null;
     }
 
     /**
