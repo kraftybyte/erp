@@ -25,7 +25,6 @@
     .dark .analytics-page .sr-tone-info { color: rgb(var(--info-400)); }
     .dark .analytics-page .sr-tone-danger { color: rgb(var(--danger-400)); }
 
-    .analytics-page .sr-lead { margin: 0 0 1rem; font-size: .8rem; line-height: 1.5; color: var(--an-muted); }
     .analytics-page .sr-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
     .analytics-page .sr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .3rem .75rem; align-items: baseline; }
     .analytics-page .sr-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; color: var(--an-strong); }
@@ -58,17 +57,13 @@
                 <p>{{ $line }}</p>
             @endforeach
 
-            <div class="sr-help">
-                <strong>Expense</strong> = karyawan membayar dulu, lalu diganti kantor.
-                <strong>Advance</strong> = uang muka dari kantor; karyawan melaporkan pemakaiannya dengan struk (realisasi).
-                Angka dihitung dari tanggal pengajuan; pengajuan yang ditolak tidak dihitung.
-                @if($canExpense || $canAdvance)
-                    <br>
+            @if($canExpense || $canAdvance)
+                <div class="sr-help">
                     @if($canExpense)<a href="{{ \App\Filament\Resources\ExpenseResource::getUrl('index') }}">Buka daftar expense</a>@endif
                     @if($canExpense && $canAdvance) · @endif
                     @if($canAdvance)<a href="{{ \App\Filament\Resources\AdvanceResource::getUrl('index') }}">Buka daftar advance</a>@endif
-                @endif
-            </div>
+                </div>
+            @endif
         </div>
     </div>
 
@@ -94,7 +89,7 @@
     <div class="grid-2">
         {{-- Tren --}}
         <div class="card">
-            <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Uang keluar per bulan</h3></div>
+            <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Pengeluaran per bulan</h3></div>
             <div class="card-body">
                 <div class="sr-legend"><span><i></i>Expense</span><span><i class="sr-advance"></i>Advance</span></div>
                 <ul class="sr-bars">
@@ -116,9 +111,7 @@
         <div class="card">
             <div class="card-header"><h3><x-heroicon-o-tag class="stat-icon" /> Dipakai untuk apa</h3></div>
             <div class="card-body">
-                @include('filament.pages.partials.spending-bars', ['rows' => $report['categories'], 'lead' => ($report['categories']->firstWhere('label', 'Tanpa kategori')['share'] ?? 0) >= 50
-                    ? 'Sebagian besar pengajuan belum diberi kategori, jadi bagian ini belum banyak membantu. Isi kategori saat mengajukan expense atau advance.'
-                    : 'Kategori expense dan advance yang sudah dibayar, dari yang terbesar.'])
+                @include('filament.pages.partials.spending-bars', ['rows' => $report['categories']])
             </div>
         </div>
 
@@ -126,7 +119,7 @@
         <div class="card">
             <div class="card-header"><h3><x-heroicon-o-folder class="stat-icon" /> Per project</h3></div>
             <div class="card-body">
-                @include('filament.pages.partials.spending-bars', ['rows' => $report['projects'], 'lead' => 'Project yang paling banyak memakai uang di periode ini.'])
+                @include('filament.pages.partials.spending-bars', ['rows' => $report['projects']])
             </div>
         </div>
 
@@ -134,7 +127,7 @@
         <div class="card">
             <div class="card-header"><h3><x-heroicon-o-user-group class="stat-icon" /> Per orang</h3></div>
             <div class="card-body">
-                @include('filament.pages.partials.spending-bars', ['rows' => $report['people'], 'lead' => 'Siapa yang mengajukan, dihitung dari yang sudah dibayar.'])
+                @include('filament.pages.partials.spending-bars', ['rows' => $report['people']])
             </div>
         </div>
 
@@ -148,7 +141,6 @@
             </div>
             <div class="card-body">
                 @if(count($report['open']))
-                    <p class="sr-lead">Advance yang sudah dicairkan tapi belum dilaporkan pemakaiannya, atau pemakaiannya melebihi uang muka. Semua periode.</p>
                     <ul class="sr-bars sr-open">
                         @foreach($report['open'] as $row)
                             @php
@@ -194,7 +186,6 @@
             <div class="card-header"><h3><x-heroicon-o-shopping-cart class="stat-icon" /> Paling banyak dibeli</h3></div>
             <div class="card-body">
                 @if(count($report['items']))
-                    <p class="sr-lead">Item di expense dan di laporan realisasi advance, digabung menurut nama.</p>
                     <ul class="sr-bars">
                         @foreach($report['items'] as $item)
                             <li class="sr-row">

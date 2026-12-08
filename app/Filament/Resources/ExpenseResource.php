@@ -52,8 +52,9 @@ class ExpenseResource extends Resource
             ->schema([
                 // Pengaju & status diisi server saat dibuat (Create…::mutateFormDataBeforeCreate),
                 // bukan dari field tersembunyi yang bisa diubah di browser.
+                // Laporan pengeluaran menghitung dari tanggal ini; bot mengisinya dari tanggal di struk.
                 Forms\Components\DatePicker::make('submission_date')
-                    ->label('Tanggal Pengajuan')
+                    ->label('Tanggal bon/struk')
                     ->default(now())
                     ->required(),
 

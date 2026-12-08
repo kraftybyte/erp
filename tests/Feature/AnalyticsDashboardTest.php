@@ -46,11 +46,12 @@ class AnalyticsDashboardTest extends TestCase
     }
 
     /**
-     * Laporan Advance & Expense: yang ditolak tidak dihitung, "sudah keluar" =
-     * expense dibayar + advance dicairkan, dibandingkan bulan sebelumnya.
+     * Laporan Advance & Expense menghitung pengeluaran dari tanggal bon:
+     * expense menurut tanggal struknya, advance menurut tanggal struk item
+     * realisasinya (bukan tanggal pengajuan advance atau tanggal batch).
      * Januari 2020 dipakai supaya tidak bercampur dengan data lain.
      */
-    public function test_laporan_advance_expense_dalam_bahasa_biasa(): void
+    public function test_laporan_advance_expense_menurut_tanggal_bon(): void
     {
         $budi = $this->employee('Budi');
         $sari = $this->employee('Sari');
@@ -59,37 +60,49 @@ class AnalyticsDashboardTest extends TestCase
         $page->dateRange = 'custom';
         $page->dateFrom  = '2020-01-01';
         $page->dateTo    = '2020-01-31';
-        $openBefore      = $page->getSpendingReport();
+        $before          = $page->getSpendingReport();
 
         $this->expense($budi, 'Transport', 300_000, 'Dibayarkan', '2020-01-05');
         $this->expense($budi, 'Konsumsi', 200_000, 'Pending', '2020-01-06');
         $this->expense($sari, 'Transport', 9_000_000, 'Ditolak', '2020-01-07');
         $this->expense($sari, 'Transport', 400_000, 'Selesai', '2019-12-10');
 
+        // Diajukan dan dicairkan November; struknya Desember dan Januari.
         $advance = Advance::create([
-            'user_id' => $sari->id, 'submission_date' => '2020-01-10', 'category' => 'Produksi', 'keterangan_advance' => 'Shooting',
-            'amount' => 1_000_000, 'paid' => 1_000_000, 'status' => Advance::STATUS_DIBAYARKAN, 'paid_at' => '2020-01-11',
+            'user_id' => $sari->id, 'submission_date' => '2019-11-20', 'category' => 'Produksi', 'keterangan_advance' => 'Shooting',
+            'amount' => 1_000_000, 'paid' => 1_000_000, 'status' => Advance::STATUS_DIBAYARKAN, 'paid_at' => '2019-11-21',
         ]);
-        app(RealisasiService::class)->createBatch($advance, ['uploaded_by' => $sari->id], [['name' => 'Sewa kamera', 'quantity' => 1, 'price' => 600_000]]);
+        app(RealisasiService::class)->createBatch($advance, ['uploaded_by' => $sari->id], [
+            ['name' => 'Sewa kamera', 'quantity' => 1, 'price' => 600_000, 'receipt_date' => '2020-01-12'],
+            ['name' => 'Lighting', 'quantity' => 1, 'price' => 200_000, 'receipt_date' => '2019-12-28'],
+        ]);
+        // Item lama tanpa tanggal struk: memakai tanggal batch-nya diunggah.
+        $old = app(RealisasiService::class)->createBatch($advance->fresh(), ['uploaded_by' => $sari->id], [['name' => 'Kabel', 'quantity' => 1, 'price' => 100_000]]);
+        \App\Models\Realisasi::whereKey($old->id)->update(['created_at' => '2020-01-20 10:00:00']);
 
         $report = $page->getSpendingReport();
 
         $this->assertSame('Januari 2020', $report['period']);
-        $this->assertEquals(1_300_000, $report['cards'][0]['value'], 'Expense dibayar 300 rb + advance dicairkan 1 jt; yang ditolak tidak ikut.');
-        $this->assertSame(['percent' => 225, 'label' => 'Desember 2019'], $report['cards'][0]['change']);
-        $this->assertEquals(200_000, $report['cards'][1]['value']);
-        $this->assertEquals(400_000, $report['cards'][3]['value'] - $openBefore['cards'][3]['value'], 'Sisa uang muka yang belum dilaporkan.');
+        $this->assertEquals(1_200_000, $report['cards'][0]['value'], 'Expense 300 rb + 200 rb, bon advance 600 rb + 100 rb; yang ditolak tidak ikut.');
+        $this->assertSame(['percent' => 100, 'label' => 'Desember 2019'], $report['cards'][0]['change']);
+        $this->assertEquals(200_000, $report['cards'][1]['value'] - $before['cards'][1]['value'], 'Menunggu persetujuan: keadaan saat ini.');
+        $this->assertEquals(100_000, $report['cards'][3]['value'] - $before['cards'][3]['value'], 'Dicairkan 1 jt, dilaporkan 900 rb.');
 
-        $this->assertSame('Rp 1,3 jt sudah keluar untuk pengeluaran tim: Rp 300 rb penggantian (expense) dan Rp 1 jt uang muka (advance). Naik 225% dari Desember 2019 (Rp 400 rb).', $report['summary'][0]);
-        $this->assertSame('Paling banyak untuk Produksi: Rp 1 jt (77% dari yang keluar).', $report['summary'][1]);
-        $this->assertSame('1 pengajuan senilai Rp 200 rb masih menunggu persetujuan.', $report['summary'][2]);
+        $this->assertSame([
+            'Rp 1,2 jt keluar: expense Rp 500 rb, advance Rp 700 rb. Naik 100% dari Desember 2019 (Rp 600 rb).',
+            'Paling banyak untuk Produksi: Rp 700 rb (58%).',
+        ], $report['summary']);
+        $this->assertSame('Pengeluaran', $report['cards'][0]['label']);
 
-        $this->assertSame([['label' => 'Produksi', 'amount' => 1_000_000.0, 'share' => 77], ['label' => 'Transport', 'amount' => 300_000.0, 'share' => 23]], $report['categories']->all());
+        $this->assertSame([
+            ['label' => 'Produksi', 'amount' => 700_000.0, 'share' => 58],
+            ['label' => 'Transport', 'amount' => 300_000.0, 'share' => 25],
+            ['label' => 'Konsumsi', 'amount' => 200_000.0, 'share' => 17],
+        ], $report['categories']->all());
         $this->assertSame(['Tes Sari', 'Tes Budi'], $report['people']->pluck('label')->all());
-        $this->assertSame(['Sewa kamera'], $report['items']->pluck('label')->all());
+        $this->assertSame(['Sewa kamera', 'Kabel'], $report['items']->pluck('label')->all());
         $this->assertSame(['Agt 2019', 'Sep 2019', 'Okt 2019', 'Nov 2019', 'Des 2019', 'Jan 2020'], $report['trend']->pluck('label')->all());
-        $this->assertEquals([400_000, 1_300_000], $report['trend']->slice(4)->pluck('total')->all());
-        $this->assertTrue($report['open']->contains(fn (array $row) => $row['advance']->is($advance)) || $openBefore['open_count'] >= 8);
+        $this->assertEquals([0, 600_000, 1_200_000], $report['trend']->slice(3)->pluck('total')->all(), 'November (tanggal pengajuan advance) kosong.');
 
         // Setahun penuh: tren Januari–Desember.
         $page->dateTo = '2020-12-31';
