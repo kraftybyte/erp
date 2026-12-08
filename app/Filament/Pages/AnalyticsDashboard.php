@@ -10,11 +10,14 @@ use App\Models\Leads;
 use App\Models\PaymentAccount;
 use App\Models\Project;
 use App\Models\Quotation;
-use App\Models\Realisasi;
 use App\Models\RealisasiItem;
 use App\Models\Task;
 use App\Models\Transaction;
+use App\Helpers\Money;
+use App\Services\FinanceOverview;
+use App\Services\ReportPeriod;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Filament\Pages\Page;
 use Livewire\Attributes\Url;
 use Livewire\WithPagination;
@@ -59,6 +62,11 @@ class AnalyticsDashboard extends Page
 
     public function mount(): void
     {
+        // Tab Advances dan Analisis Advance sudah digabung ke laporan Advance & Expense.
+        if (in_array($this->activeTab, ['advances', 'advance_analysis'], true)) {
+            $this->activeTab = 'expenses';
+        }
+
         $this->setDateRange($this->dateRange);
     }
 
@@ -290,199 +298,199 @@ class AnalyticsDashboard extends Page
     }
 
     // ============================================
-    // EXPENSES DATA
+    // ADVANCE & EXPENSE (laporan untuk orang awam)
     // ============================================
 
-    public function getExpensesData(): array
+    /**
+     * Laporan advance & expense pada periode filter, dari FinanceOverview
+     * (angka yang sama dengan /laporan di bot dan ekspor): pengajuan yang
+     * ditolak tidak dihitung, "sudah keluar" = expense dibayar + advance
+     * dicairkan, periode menurut tanggal pengajuan. Uang muka yang belum
+     * dilaporkan dihitung dari semua advance yang masih berjalan.
+     */
+    public function getSpendingReport(): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
+        $period   = ReportPeriod::between(Carbon::parse($this->dateFrom ?? now()->startOfMonth()), Carbon::parse($this->dateTo ?? now()));
+        $finance  = app(FinanceOverview::class)->forPeriod($period);
+        $expense  = $finance->expenses();
+        $advance  = $finance->advances();
+        $advances = $finance->advanceRows()->reject(fn (array $row) => $row['advance']->status === Advance::STATUS_DITOLAK);
 
-        // ========== EXPENSES ==========
-        $expenses = Expense::whereBetween('submission_date', [$startDate, $endDate])
-            ->with('user', 'itemExpenses')
-            ->orderBy('submission_date', 'desc')
-            ->limit(20)
-            ->get();
+        $spent    = $expense['paid']['amount'] + $advance['disbursed']['amount'];
+        $before   = $this->previousPeriod($period);
+        $previous = array_sum($this->spentIn($before));
+        $waiting  = ['count' => $expense['pending']['count'] + $advance['pending']['count'], 'amount' => $expense['pending']['amount'] + $advance['pending']['amount']];
+        $approved = ['count' => $expense['approved']['count'] + $advance['approved']['count'], 'amount' => $expense['approved']['amount'] + $advance['approved']['amount']];
 
-        // ========== ADVANCES ==========
-        $advances = Advance::whereBetween('submission_date', [$startDate, $endDate])
-            ->with('user', 'project.deal')
-            ->orderBy('submission_date', 'desc')
-            ->limit(20)
-            ->get();
+        $open = app(FinanceOverview::class)->openAdvances()->filter(fn (array $row) => $row['outstanding'] > 0 || $row['overrun'] > 0);
 
-        // ========== SUMMARY ==========
-        // Hitung semua expense/advance tanpa filter status, pakai field 'amount'
-        $totalExpenses = Expense::whereBetween('submission_date', [$startDate, $endDate])->sum('amount');
-        $totalAdvances = Advance::whereBetween('submission_date', [$startDate, $endDate])->sum('amount');
-        $pendingExpenses = Expense::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->sum('amount');
-        $pendingAdvances = Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->sum('amount');
+        $categories = $this->shares(
+            $finance->expenseByCategory()->map(fn (array $row) => ['label' => $row['label'], 'amount' => $row['paid']])
+                ->concat($advances->map(fn (array $row) => ['label' => $row['advance']->category ?: 'Tanpa kategori', 'amount' => $row['disbursed']])),
+            $spent,
+        );
 
-        // ========== BREAKDOWN BY USER ==========
-        $expensesByUser = Expense::whereBetween('submission_date', [$startDate, $endDate])
-            ->with('user')
-            ->get()
-            ->groupBy(fn($e) => $e->user?->name ?? 'Unknown')
-            ->map(fn($items, $user) => [
-                'user' => $user,
-                'count' => $items->count(),
-                'total' => $items->sum('amount'),
-            ])
-            ->sortByDesc('total')
-            ->take(10)
-            ->values();
+        // Bulan-bulan periode itu (tahun ini = Jan–Des), minimal 6 dan maksimal 12 bulan.
+        $from   = CarbonImmutable::parse($period->from);
+        $to     = CarbonImmutable::parse($period->to);
+        $months = min(max(($to->year - $from->year) * 12 + $to->month - $from->month + 1, 6), 12);
+        $trend  = collect(range($months - 1, 0))->map(function (int $back) use ($to) {
+            $month = $to->startOfMonth()->subMonthsNoOverflow($back);
+            [$expense, $advance] = $this->spentIn(ReportPeriod::between($month, $month->endOfMonth()));
 
-        $advancesByUser = Advance::whereBetween('submission_date', [$startDate, $endDate])
-            ->with('user')
-            ->get()
-            ->groupBy(fn($a) => $a->user?->name ?? 'Unknown')
-            ->map(fn($items, $user) => [
-                'user' => $user,
-                'count' => $items->count(),
-                'total' => $items->sum('amount'),
-            ])
-            ->sortByDesc('total')
-            ->take(10)
-            ->values();
-
-        // ========== BREAKDOWN BY PROJECT (Advances) ==========
-        $advancesByProject = Advance::whereBetween('submission_date', [$startDate, $endDate])
-            ->whereNotNull('project_id')
-            ->with('project.deal')
-            ->get()
-            ->groupBy(fn($a) => $a->project?->nama_project ?? 'Unknown')
-            ->map(fn($items, $project) => [
-                'project' => $project,
-                'client' => $items->first()->project?->deal?->nama_perusahaan ?? '-',
-                'count' => $items->count(),
-                'total' => $items->sum('amount'),
-            ])
-            ->sortByDesc('total')
-            ->take(10)
-            ->values();
-
-        // ========== TREND BY MONTH (last 6 months) ==========
-        $monthlyTrend = [];
-        for ($i = 5; $i >= 0; $i--) {
-            $month = Carbon::now()->subMonthsNoOverflow($i);
-            $monthStart = $month->copy()->startOfMonth();
-            $monthEnd = $month->copy()->endOfMonth();
-
-            $expensesMonth = Expense::whereBetween('submission_date', [$monthStart, $monthEnd])
-                ->sum('amount');
-
-            $advancesMonth = Advance::whereBetween('submission_date', [$monthStart, $monthEnd])
-                ->sum('amount');
-
-            $monthlyTrend[] = [
-                'month' => $month->format('M Y'),
-                'expenses' => $expensesMonth,
-                'advances' => $advancesMonth,
-                'total' => $expensesMonth + $advancesMonth,
-            ];
-        }
-
-        // ========== BREAKDOWN BY CATEGORY (Expense) ==========
-        $expensesByCategory = Expense::whereBetween('submission_date', [$startDate, $endDate])
-            ->whereNotNull('category')
-            ->get()
-            ->groupBy('category')
-            ->map(fn($items, $category) => [
-                'category' => $category,
-                'count' => $items->count(),
-                'total' => $items->sum('amount'),
-            ])
-            ->sortByDesc('total')
-            ->values();
-
-        // ========== TOP EXPENSE ITEMS (Grouped by similar names) ==========
-        $topExpenseItems = \App\Models\ItemExpense::whereHas('expense', function ($q) use ($startDate, $endDate) {
-            $q->whereBetween('submission_date', [$startDate, $endDate]);
-        })
-            ->get()
-            ->groupBy(function ($item) {
-                // Group by first word only (e.g., "Transport Jakarta" + "Transport Bandung" = "Transport")
-                $words = explode(' ', trim($item->name ?? ''));
-                return strtolower($words[0] ?? 'unknown');
-            })
-            ->map(function ($items, $groupKey) {
-                // Get the most common name pattern from the group
-                $name = $items->first()->name ?? 'Unknown';
-                $words = explode(' ', trim($name));
-                $displayName = $words[0]; // Use first word
-
-                return [
-                    'name' => $displayName,
-                    'count' => $items->count(),
-                    'qty' => $items->sum('quantity'),
-                    'total' => $items->sum(fn($i) => $i->quantity * $i->price),
-                    'avg_price' => $items->avg(fn($i) => $i->price),
-                ];
-            })
-            ->sortByDesc('total')
-            ->take(15)
-            ->values();
+            return ['label' => $month->locale('id')->translatedFormat('M Y'), 'expense' => $expense, 'advance' => $advance, 'total' => $expense + $advance];
+        });
 
         return [
-            // Lists
-            'expenses' => $expenses,
-            'advances' => $advances,
-
-            // Summary totals
-            'total_expenses' => $totalExpenses,
-            'total_advances' => $totalAdvances,
-            'total_combined' => $totalExpenses + $totalAdvances,
-            'pending_expenses' => $pendingExpenses,
-            'pending_advances' => $pendingAdvances,
-            'pending_expenses_count' => Expense::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->count(),
-            'pending_advances_count' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->count(),
-
-            // Breakdown
-            'by_user' => [
-                'expenses' => $expensesByUser,
-                'advances' => $advancesByUser,
+            'period'   => $period->label(),
+            'summary'  => $this->spendingSummary($spent, $expense['paid']['amount'], $advance['disbursed']['amount'], $previous, $before->label(), $waiting, $approved, $categories->first(), $open),
+            'cards'    => [
+                ['label' => 'Sudah keluar', 'value' => $spent, 'tone' => 'strong',
+                    'note' => 'Expense ' . Money::short($expense['paid']['amount']) . ' · Advance ' . Money::short($advance['disbursed']['amount']),
+                    'change' => $previous > 0 ? ['percent' => (int) round(($spent - $previous) / $previous * 100), 'label' => $before->label()] : null],
+                ['label' => 'Menunggu persetujuan', 'value' => $waiting['amount'], 'tone' => 'warning', 'note' => $waiting['count'] . ' pengajuan belum diputuskan'],
+                ['label' => 'Disetujui, belum dibayar', 'value' => $approved['amount'], 'tone' => 'info', 'note' => $approved['count'] . ' pengajuan menunggu dibayar'],
+                ['label' => 'Uang muka belum dilaporkan', 'value' => (float) $open->sum('outstanding'), 'tone' => 'danger',
+                    'note' => $open->where('outstanding', '>', 0)->count() . ' advance, dari semua periode'],
             ],
-            'by_project' => $advancesByProject,
-            'by_category' => [
-                'expenses' => $expensesByCategory,
-            ],
-            'top_items' => $topExpenseItems,
-            'monthly_trend' => $monthlyTrend,
+            'trend'      => $trend,
+            'trend_max'  => max((float) $trend->max('total'), 1),
+            'categories' => $categories,
+            'projects'   => $this->shares(
+                $finance->expenseByProject()->map(fn (array $row) => ['label' => $row['label'], 'amount' => $row['paid']])
+                    ->concat($finance->advanceByProject()->map(fn (array $row) => ['label' => $row['label'], 'amount' => $row['disbursed']])),
+                $spent,
+            ),
+            'people'     => $this->shares(
+                $finance->expenseRows()->map(fn (Expense $row) => ['label' => $row->user?->fullName ?? 'Tanpa nama', 'amount' => $finance->expensePaidAmount($row)])
+                    ->concat($advances->map(fn (array $row) => ['label' => $row['advance']->user?->fullName ?? 'Tanpa nama', 'amount' => $row['disbursed']])),
+                $spent,
+            ),
+            'items'      => $this->topItems($period),
+            'open'       => $open->sortByDesc(fn (array $row) => $row['outstanding'] + $row['overrun'])->take(8)->values(),
+            'open_count' => $open->count(),
         ];
     }
 
-    // ============================================
-    // ADVANCES DATA
-    // ============================================
-
-    public function getAdvancesData(): array
+    /**
+     * Kalimat pembuka laporan, untuk yang tidak terbiasa membaca angka.
+     *
+     * @return array<int, string>
+     */
+    private function spendingSummary(float $spent, float $expense, float $advance, float $previous, string $previousLabel, array $waiting, array $approved, ?array $topCategory, \Illuminate\Support\Collection $open): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
+        $lines = [];
 
-        $allAdvancesQuery = Advance::with(['user', 'project', 'paymentAccount'])
-            ->whereBetween('submission_date', [$startDate, $endDate])
-            ->orderBy('submission_date', 'desc');
+        if ($spent > 0) {
+            $line = Money::short($spent) . ' sudah keluar untuk pengeluaran tim: ' . Money::short($expense) . ' penggantian (expense) dan '
+                . Money::short($advance) . ' uang muka (advance).';
 
-        $allAdvances = $allAdvancesQuery->paginate(10, ['*'], 'advances_page');
+            if ($previous > 0) {
+                $change = (int) round(($spent - $previous) / $previous * 100);
+                $line  .= ' ' . match (true) {
+                    $change > 0 => "Naik {$change}% dari {$previousLabel} (" . Money::short($previous) . ').',
+                    $change < 0 => 'Turun ' . abs($change) . "% dari {$previousLabel} (" . Money::short($previous) . ').',
+                    default     => "Sama dengan {$previousLabel}.",
+                };
+            }
 
-        $byStatus = [
-            'Pending' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->count(),
-            'Disetujui' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Disetujui')->count(),
-            'Dibayarkan' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Dibayarkan')->count(),
-            'Selesai' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Selesai')->count(),
-            'Ditolak' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Ditolak')->count(),
-        ];
+            $lines[] = $line;
+        } else {
+            $lines[] = 'Belum ada expense yang dibayar atau advance yang dicairkan di periode ini.';
+        }
 
-        return [
-            'all' => $allAdvances,
-            'by_status' => $byStatus,
-            'total_all_time' => Advance::whereBetween('submission_date', [$startDate, $endDate])->sum('amount'),
-            'total_pending' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->sum('amount'),
-            'total_pending_count' => Advance::whereBetween('submission_date', [$startDate, $endDate])->where('status', 'Pending')->count(),
-            'count_by_status' => $byStatus,
-        ];
+        if ($topCategory && $topCategory['share'] >= 1 && $topCategory['label'] !== 'Tanpa kategori') {
+            $lines[] = "Paling banyak untuk {$topCategory['label']}: " . Money::short($topCategory['amount']) . " ({$topCategory['share']}% dari yang keluar).";
+        }
+
+        if ($waiting['count'] > 0) {
+            $lines[] = "{$waiting['count']} pengajuan senilai " . Money::short($waiting['amount']) . ' masih menunggu persetujuan.';
+        }
+
+        if ($approved['count'] > 0) {
+            $lines[] = "{$approved['count']} pengajuan (" . Money::short($approved['amount']) . ') sudah disetujui tapi belum dibayar.';
+        }
+
+        if (($outstanding = (float) $open->sum('outstanding')) > 0) {
+            $lines[] = Money::short($outstanding) . ' uang muka dari ' . $open->where('outstanding', '>', 0)->count() . ' advance belum dilaporkan pemakaiannya (belum ada struk/realisasi).';
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Gabungkan baris berlabel sama, terbesar dulu, dengan porsinya dari $total.
+     * Lebih dari 8 baris: sisanya jadi "Lainnya".
+     *
+     * @param  \Illuminate\Support\Collection<int, array{label: string, amount: float}>  $rows
+     * @return \Illuminate\Support\Collection<int, array{label: string, amount: float, share: int}>
+     */
+    private function shares(\Illuminate\Support\Collection $rows, float $total): \Illuminate\Support\Collection
+    {
+        $grouped = $rows->groupBy('label')
+            ->map(fn ($group, $label) => ['label' => (string) $label, 'amount' => (float) $group->sum('amount')])
+            ->filter(fn (array $row) => $row['amount'] > 0)
+            ->sortByDesc('amount')
+            ->values();
+
+        if ($grouped->count() > 8) {
+            $grouped = $grouped->take(7)->push(['label' => 'Lainnya', 'amount' => (float) $grouped->slice(7)->sum('amount')]);
+        }
+
+        return $grouped->map(fn (array $row) => $row + ['share' => $total > 0 ? (int) round($row['amount'] / $total * 100) : 0]);
+    }
+
+    /**
+     * Barang/jasa yang paling banyak dibeli: item expense (tanpa yang ditolak)
+     * dan item realisasi advance, digabung menurut nama.
+     *
+     * @return \Illuminate\Support\Collection<int, array{label: string, amount: float, count: int}>
+     */
+    private function topItems(ReportPeriod $period): \Illuminate\Support\Collection
+    {
+        $expenseItems = \App\Models\ItemExpense::whereHas('expense', fn ($query) => $period->apply($query, 'submission_date')->where('status', '!=', 'Ditolak'))
+            ->get(['name', 'quantity', 'price'])
+            ->map(fn ($item) => ['label' => (string) $item->name, 'amount' => (float) $item->quantity * (float) $item->price]);
+
+        $realisasiItems = RealisasiItem::whereHas('realizasi.advance', fn ($query) => $period->apply($query, 'submission_date'))
+            ->get(['name', 'subtotal'])
+            ->map(fn ($item) => ['label' => (string) $item->name, 'amount' => (float) $item->subtotal]);
+
+        return $expenseItems->concat($realisasiItems)
+            ->filter(fn (array $item) => trim($item['label']) !== '')
+            ->groupBy(fn (array $item) => \Illuminate\Support\Str::of($item['label'])->squish()->lower()->toString())
+            ->map(fn ($group) => ['label' => \Illuminate\Support\Str::of($group->first()['label'])->squish()->toString(), 'amount' => (float) $group->sum('amount'), 'count' => $group->count()])
+            ->sortByDesc('amount')
+            ->take(8)
+            ->values();
+    }
+
+    /** [expense dibayar, advance dicairkan] pada periode itu. */
+    private function spentIn(ReportPeriod $period): array
+    {
+        $finance = app(FinanceOverview::class)->forPeriod($period);
+
+        return [$finance->expenses()['paid']['amount'], $finance->advances()['disbursed']['amount']];
+    }
+
+    /**
+     * Pembanding: bulan penuh dengan bulan-bulan penuh sebelumnya (Desember →
+     * November), rentang lain dengan rentang sepanjang itu tepat sebelumnya.
+     */
+    private function previousPeriod(ReportPeriod $period): ReportPeriod
+    {
+        $from = CarbonImmutable::parse($period->from);
+        $to   = CarbonImmutable::parse($period->to);
+
+        if ($from->eq($from->startOfMonth()) && $to->eq($to->endOfMonth()->startOfDay())) {
+            $months = ($to->year - $from->year) * 12 + $to->month - $from->month + 1;
+
+            return ReportPeriod::between($from->subMonthsNoOverflow($months), $from->subDay());
+        }
+
+        $days = (int) round(abs($from->diffInDays($to))) + 1;
+
+        return ReportPeriod::between($from->subDays($days), $from->subDay());
     }
 
     // ============================================
@@ -633,82 +641,11 @@ class AnalyticsDashboard extends Page
         return [
             'overview' => ['label' => 'Overview', 'icon' => 'chart-pie'],
             'revenue' => ['label' => 'Revenue', 'icon' => 'currency-dollar'],
-            'expenses' => ['label' => 'Expenses', 'icon' => 'credit-card'],
-            'advances' => ['label' => 'Advances', 'icon' => 'banknotes'],
+            'expenses' => ['label' => 'Advance & Expense', 'icon' => 'credit-card'],
             'transactions' => ['label' => 'Transactions', 'icon' => 'arrows-right-left'],
-            'advance_analysis' => ['label' => 'Analisis Advance', 'icon' => 'chart-bar-square'],
             'pipeline' => ['label' => 'Pipeline', 'icon' => 'funnel'],
             'assets' => ['label' => 'Assets', 'icon' => 'cube'],
             'projects' => ['label' => 'Projects', 'icon' => 'folder'],
-        ];
-    }
-
-    // ============================================
-    // ADVANCE ANALYSIS DATA (By Project & Items)
-    // ============================================
-    public function getAdvanceAnalysisData(): array
-    {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
-
-        // Get advances with relations
-        $advances = Advance::with(['project.deal', 'user', 'realizasis.items'])
-            ->whereBetween('submission_date', [$startDate, $endDate])
-            ->get();
-
-        // Summary
-        $paidAdvances = $advances; // Semua advance dihitung
-        $totalPaid = $paidAdvances->sum('amount');
-        $totalRealisasi = $advances->sum(fn($a) => $a->realizasis->flatMap(fn($r) => $r->items)->sum('subtotal'));
-        $pendingAdvances = $advances->where('status', 'Pending');
-        $pendingCount = $pendingAdvances->count();
-        $pendingAmount = $pendingAdvances->sum('amount');
-
-        // By Project
-        $byProject = $advances->filter(fn($a) => $a->project_id)
-            ->groupBy('project_id')
-            ->map(fn($items, $id) => [
-                'project_id' => $id,
-                'project_name' => $items->first()->project?->nama_project ?? 'Tanpa Project',
-                'client_name' => $items->first()->project?->deal?->nama_perusahaan ?? '-',
-                'total_paid' => $items->sum('amount'),
-                'total_realisasi' => $items->sum(fn($a) => $a->realizasis->flatMap(fn($r) => $r->items)->sum('subtotal')),
-                'sisa' => $items->sum('amount') - $items->sum(fn($a) => $a->realizasis->flatMap(fn($r) => $r->items)->sum('subtotal')),
-                'count' => $items->count(),
-                'is_overrun' => $items->sum('amount') < $items->sum(fn($a) => $a->realizasis->flatMap(fn($r) => $r->items)->sum('subtotal')),
-            ])
-            ->sortByDesc('total_paid')
-            ->take(20)
-            ->values();
-
-        // Top Items
-        $allItems = RealisasiItem::whereHas('realizasi.advance', fn($q) => $q->whereBetween('submission_date', [$startDate, $endDate]))
-            ->with('realizasi.advance.project.deal')
-            ->get();
-
-        $topItems = $allItems->groupBy('name')
-            ->map(fn($items) => [
-                'name' => $items->first()->name,
-                'total_qty' => $items->sum('quantity'),
-                'total_amount' => $items->sum('subtotal'),
-                'avg_price' => $items->avg('price'),
-                'count' => $items->count(),
-            ])
-            ->sortByDesc('total_amount')
-            ->take(15)
-            ->values();
-
-        return [
-            'summary' => [
-                'total_paid' => $totalPaid,
-                'total_realisasi' => $totalRealisasi,
-                'sisa' => $totalPaid - $totalRealisasi,
-                'pending_count' => $pendingCount,
-                'pending_amount' => $pendingAmount,
-                'project_count' => $byProject->count(),
-            ],
-            'by_project' => $byProject,
-            'top_items' => $topItems,
         ];
     }
 }
