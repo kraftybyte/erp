@@ -302,117 +302,153 @@ class AnalyticsDashboard extends Page
     // ============================================
 
     /**
-     * Laporan advance & expense pada periode filter, dari FinanceOverview
-     * (angka yang sama dengan /laporan di bot dan ekspor): pengajuan yang
-     * ditolak tidak dihitung, "sudah keluar" = expense dibayar + advance
-     * dicairkan, periode menurut tanggal pengajuan. Uang muka yang belum
-     * dilaporkan dihitung dari semua advance yang masih berjalan.
+     * Laporan advance & expense menurut TANGGAL BON (kapan uangnya dipakai),
+     * bukan tanggal pengajuan atau tanggal batch: expense menurut tanggal
+     * struknya, advance menurut tanggal struk tiap item realisasinya (item lama
+     * tanpa tanggal struk memakai tanggal batch-nya diunggah). Pengajuan yang
+     * ditolak tidak dihitung. Menunggu persetujuan, belum dibayar, dan uang muka
+     * yang belum dilaporkan adalah keadaan saat ini, dari FinanceOverview.
      */
     public function getSpendingReport(): array
     {
-        $period   = ReportPeriod::between(Carbon::parse($this->dateFrom ?? now()->startOfMonth()), Carbon::parse($this->dateTo ?? now()));
-        $finance  = app(FinanceOverview::class)->forPeriod($period);
-        $expense  = $finance->expenses();
-        $advance  = $finance->advances();
-        $advances = $finance->advanceRows()->reject(fn (array $row) => $row['advance']->status === Advance::STATUS_DITOLAK);
+        $period = ReportPeriod::between(Carbon::parse($this->dateFrom ?? now()->startOfMonth()), Carbon::parse($this->dateTo ?? now()));
+        $before = $this->previousPeriod($period);
 
-        $spent    = $expense['paid']['amount'] + $advance['disbursed']['amount'];
-        $before   = $this->previousPeriod($period);
-        $previous = array_sum($this->spentIn($before));
-        $waiting  = ['count' => $expense['pending']['count'] + $advance['pending']['count'], 'amount' => $expense['pending']['amount'] + $advance['pending']['amount']];
-        $approved = ['count' => $expense['approved']['count'] + $advance['approved']['count'], 'amount' => $expense['approved']['amount'] + $advance['approved']['amount']];
-
-        $open = app(FinanceOverview::class)->openAdvances()->filter(fn (array $row) => $row['outstanding'] > 0 || $row['overrun'] > 0);
-
-        $categories = $this->shares(
-            $finance->expenseByCategory()->map(fn (array $row) => ['label' => $row['label'], 'amount' => $row['paid']])
-                ->concat($advances->map(fn (array $row) => ['label' => $row['advance']->category ?: 'Tanpa kategori', 'amount' => $row['disbursed']])),
-            $spent,
-        );
-
-        // Bulan-bulan periode itu (tahun ini = Jan–Des), minimal 6 dan maksimal 12 bulan.
+        // Tren: bulan-bulan periode itu (tahun ini = Jan–Des), minimal 6 dan maksimal 12 bulan.
         $from   = CarbonImmutable::parse($period->from);
         $to     = CarbonImmutable::parse($period->to);
         $months = min(max(($to->year - $from->year) * 12 + $to->month - $from->month + 1, 6), 12);
-        $trend  = collect(range($months - 1, 0))->map(function (int $back) use ($to) {
-            $month = $to->startOfMonth()->subMonthsNoOverflow($back);
-            [$expense, $advance] = $this->spentIn(ReportPeriod::between($month, $month->endOfMonth()));
 
-            return ['label' => $month->locale('id')->translatedFormat('M Y'), 'expense' => $expense, 'advance' => $advance, 'total' => $expense + $advance];
+        $lines    = $this->spendLines(ReportPeriod::between(min($from, $to->startOfMonth()->subMonthsNoOverflow($months - 1), CarbonImmutable::parse($before->from)), $to));
+        $current  = $lines->filter(fn (array $line) => $period->contains($line['date']))->values();
+        $expense  = (float) $current->where('type', 'expense')->sum('amount');
+        $advance  = (float) $current->where('type', 'advance')->sum('amount');
+        $spent    = $expense + $advance;
+        $previous = (float) $lines->filter(fn (array $line) => $before->contains($line['date']))->sum('amount');
+
+        $finance  = app(FinanceOverview::class);
+        $expenses = $finance->expenses();
+        $advances = $finance->advances();
+        $waiting  = ['count' => $expenses['pending']['count'] + $advances['pending']['count'], 'amount' => $expenses['pending']['amount'] + $advances['pending']['amount']];
+        $approved = ['count' => $expenses['approved']['count'] + $advances['approved']['count'], 'amount' => $expenses['approved']['amount'] + $advances['approved']['amount']];
+        $open     = $finance->openAdvances()->filter(fn (array $row) => $row['outstanding'] > 0 || $row['overrun'] > 0);
+
+        $categories = $this->shares($current->map(fn (array $line) => ['label' => $line['category'], 'amount' => $line['amount']]), $spent);
+
+        $trend = collect(range($months - 1, 0))->map(function (int $back) use ($to, $lines) {
+            $month = $to->startOfMonth()->subMonthsNoOverflow($back);
+            $range = ReportPeriod::between($month, $month->endOfMonth());
+            $in    = $lines->filter(fn (array $line) => $range->contains($line['date']));
+
+            return [
+                'label'   => $month->locale('id')->translatedFormat('M Y'),
+                'expense' => (float) $in->where('type', 'expense')->sum('amount'),
+                'advance' => (float) $in->where('type', 'advance')->sum('amount'),
+                'total'   => (float) $in->sum('amount'),
+            ];
         });
 
         return [
             'period'   => $period->label(),
-            'summary'  => $this->spendingSummary($spent, $expense['paid']['amount'], $advance['disbursed']['amount'], $previous, $before->label(), $waiting, $approved, $categories->first(), $open),
+            'summary'  => $this->spendingSummary($spent, $expense, $advance, $previous, $before->label(), $categories->first()),
             'cards'    => [
-                ['label' => 'Sudah keluar', 'value' => $spent, 'tone' => 'strong',
-                    'note' => 'Expense ' . Money::short($expense['paid']['amount']) . ' · Advance ' . Money::short($advance['disbursed']['amount']),
+                ['label' => 'Pengeluaran', 'value' => $spent, 'tone' => 'strong',
+                    'note' => 'Expense ' . Money::short($expense) . ' · Advance ' . Money::short($advance),
                     'change' => $previous > 0 ? ['percent' => (int) round(($spent - $previous) / $previous * 100), 'label' => $before->label()] : null],
                 ['label' => 'Menunggu persetujuan', 'value' => $waiting['amount'], 'tone' => 'warning', 'note' => $waiting['count'] . ' pengajuan belum diputuskan'],
                 ['label' => 'Disetujui, belum dibayar', 'value' => $approved['amount'], 'tone' => 'info', 'note' => $approved['count'] . ' pengajuan menunggu dibayar'],
                 ['label' => 'Uang muka belum dilaporkan', 'value' => (float) $open->sum('outstanding'), 'tone' => 'danger',
-                    'note' => $open->where('outstanding', '>', 0)->count() . ' advance, dari semua periode'],
+                    'note' => $open->where('outstanding', '>', 0)->count() . ' advance, belum ada pembelian'],
             ],
             'trend'      => $trend,
             'trend_max'  => max((float) $trend->max('total'), 1),
             'categories' => $categories,
-            'projects'   => $this->shares(
-                $finance->expenseByProject()->map(fn (array $row) => ['label' => $row['label'], 'amount' => $row['paid']])
-                    ->concat($finance->advanceByProject()->map(fn (array $row) => ['label' => $row['label'], 'amount' => $row['disbursed']])),
-                $spent,
-            ),
-            'people'     => $this->shares(
-                $finance->expenseRows()->map(fn (Expense $row) => ['label' => $row->user?->fullName ?? 'Tanpa nama', 'amount' => $finance->expensePaidAmount($row)])
-                    ->concat($advances->map(fn (array $row) => ['label' => $row['advance']->user?->fullName ?? 'Tanpa nama', 'amount' => $row['disbursed']])),
-                $spent,
-            ),
-            'items'      => $this->topItems($period),
+            'projects'   => $this->shares($current->map(fn (array $line) => ['label' => $line['project'], 'amount' => $line['amount']]), $spent),
+            'people'     => $this->shares($current->map(fn (array $line) => ['label' => $line['person'], 'amount' => $line['amount']]), $spent),
+            'items'      => $current->flatMap(fn (array $line) => $line['items'])
+                ->filter(fn (array $item) => trim($item['label']) !== '')
+                ->groupBy(fn (array $item) => \Illuminate\Support\Str::of($item['label'])->squish()->lower()->toString())
+                ->map(fn ($group) => ['label' => \Illuminate\Support\Str::of($group->first()['label'])->squish()->toString(), 'amount' => (float) $group->sum('amount'), 'count' => $group->count()])
+                ->sortByDesc('amount')
+                ->take(8)
+                ->values(),
             'open'       => $open->sortByDesc(fn (array $row) => $row['outstanding'] + $row['overrun'])->take(8)->values(),
             'open_count' => $open->count(),
         ];
     }
 
     /**
-     * Kalimat pembuka laporan, untuk yang tidak terbiasa membaca angka.
+     * Pengeluaran per tanggal bon pada rentang itu: satu baris per expense
+     * (tidak ditolak; yang sudah dibayar sebesar yang dibayarkan) dan satu per
+     * item realisasi advance.
+     *
+     * @return \Illuminate\Support\Collection<int, array{type: string, date: ?string, amount: float, category: string, project: string, person: string, items: array}>
+     */
+    private function spendLines(ReportPeriod $range): \Illuminate\Support\Collection
+    {
+        $finance = app(FinanceOverview::class);
+
+        $expenses = $range->apply(Expense::with('user', 'project.deal', 'itemExpenses'), 'submission_date')
+            ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'Ditolak'))
+            ->get()
+            ->map(fn (Expense $expense) => [
+                'type'     => 'expense',
+                'date'     => $expense->submission_date?->toDateString(),
+                'amount'   => $finance->isExpensePaid($expense) ? $finance->expensePaidAmount($expense) : (float) $expense->amount,
+                'category' => $expense->category ?: 'Tanpa kategori',
+                'project'  => \App\Helpers\ClientLabel::project($expense->project),
+                'person'   => $expense->user?->fullName ?? 'Tanpa nama',
+                'items'    => $expense->itemExpenses->map(fn ($item) => ['label' => (string) $item->name, 'amount' => (float) $item->quantity * (float) $item->price])->all(),
+            ]);
+
+        $realisasi = RealisasiItem::with('realizasi.advance.user', 'realizasi.advance.project.deal')
+            ->whereHas('realizasi.advance', fn ($query) => $query->where('status', '!=', Advance::STATUS_DITOLAK))
+            ->where(fn ($query) => $range->apply($query, 'receipt_date')
+                ->orWhere(fn ($query) => $query->whereNull('receipt_date')->whereHas('realizasi', fn ($batch) => $range->apply($batch, 'created_at'))))
+            ->get()
+            ->map(function (RealisasiItem $item) {
+                $advance = $item->realizasi->advance;
+
+                return [
+                    'type'     => 'advance',
+                    'date'     => ($item->receipt_date ?? $item->realizasi->created_at)?->toDateString(),
+                    'amount'   => (float) $item->subtotal,
+                    'category' => $advance->category ?: 'Tanpa kategori',
+                    'project'  => \App\Helpers\ClientLabel::project($advance->project),
+                    'person'   => $advance->user?->fullName ?? 'Tanpa nama',
+                    'items'    => [['label' => (string) $item->name, 'amount' => (float) $item->subtotal]],
+                ];
+            });
+
+        return $expenses->concat($realisasi)->values();
+    }
+
+    /**
+     * Kalimat pembuka laporan.
      *
      * @return array<int, string>
      */
-    private function spendingSummary(float $spent, float $expense, float $advance, float $previous, string $previousLabel, array $waiting, array $approved, ?array $topCategory, \Illuminate\Support\Collection $open): array
+    private function spendingSummary(float $spent, float $expense, float $advance, float $previous, string $previousLabel, ?array $topCategory): array
     {
-        $lines = [];
-
-        if ($spent > 0) {
-            $line = Money::short($spent) . ' sudah keluar untuk pengeluaran tim: ' . Money::short($expense) . ' penggantian (expense) dan '
-                . Money::short($advance) . ' uang muka (advance).';
-
-            if ($previous > 0) {
-                $change = (int) round(($spent - $previous) / $previous * 100);
-                $line  .= ' ' . match (true) {
-                    $change > 0 => "Naik {$change}% dari {$previousLabel} (" . Money::short($previous) . ').',
-                    $change < 0 => 'Turun ' . abs($change) . "% dari {$previousLabel} (" . Money::short($previous) . ').',
-                    default     => "Sama dengan {$previousLabel}.",
-                };
-            }
-
-            $lines[] = $line;
-        } else {
-            $lines[] = 'Belum ada expense yang dibayar atau advance yang dicairkan di periode ini.';
+        if ($spent <= 0) {
+            return ['Belum ada pengeluaran di periode ini.'];
         }
+
+        $line = Money::short($spent) . ' keluar: expense ' . Money::short($expense) . ', advance ' . Money::short($advance) . '.';
+
+        if ($previous > 0) {
+            $change = (int) round(($spent - $previous) / $previous * 100);
+            $line  .= ' ' . match (true) {
+                $change > 0 => "Naik {$change}% dari {$previousLabel} (" . Money::short($previous) . ').',
+                $change < 0 => 'Turun ' . abs($change) . "% dari {$previousLabel} (" . Money::short($previous) . ').',
+                default     => "Sama dengan {$previousLabel}.",
+            };
+        }
+
+        $lines = [$line];
 
         if ($topCategory && $topCategory['share'] >= 1 && $topCategory['label'] !== 'Tanpa kategori') {
-            $lines[] = "Paling banyak untuk {$topCategory['label']}: " . Money::short($topCategory['amount']) . " ({$topCategory['share']}% dari yang keluar).";
-        }
-
-        if ($waiting['count'] > 0) {
-            $lines[] = "{$waiting['count']} pengajuan senilai " . Money::short($waiting['amount']) . ' masih menunggu persetujuan.';
-        }
-
-        if ($approved['count'] > 0) {
-            $lines[] = "{$approved['count']} pengajuan (" . Money::short($approved['amount']) . ') sudah disetujui tapi belum dibayar.';
-        }
-
-        if (($outstanding = (float) $open->sum('outstanding')) > 0) {
-            $lines[] = Money::short($outstanding) . ' uang muka dari ' . $open->where('outstanding', '>', 0)->count() . ' advance belum dilaporkan pemakaiannya (belum ada struk/realisasi).';
+            $lines[] = "Paling banyak untuk {$topCategory['label']}: " . Money::short($topCategory['amount']) . " ({$topCategory['share']}%).";
         }
 
         return $lines;
@@ -438,39 +474,6 @@ class AnalyticsDashboard extends Page
         }
 
         return $grouped->map(fn (array $row) => $row + ['share' => $total > 0 ? (int) round($row['amount'] / $total * 100) : 0]);
-    }
-
-    /**
-     * Barang/jasa yang paling banyak dibeli: item expense (tanpa yang ditolak)
-     * dan item realisasi advance, digabung menurut nama.
-     *
-     * @return \Illuminate\Support\Collection<int, array{label: string, amount: float, count: int}>
-     */
-    private function topItems(ReportPeriod $period): \Illuminate\Support\Collection
-    {
-        $expenseItems = \App\Models\ItemExpense::whereHas('expense', fn ($query) => $period->apply($query, 'submission_date')->where('status', '!=', 'Ditolak'))
-            ->get(['name', 'quantity', 'price'])
-            ->map(fn ($item) => ['label' => (string) $item->name, 'amount' => (float) $item->quantity * (float) $item->price]);
-
-        $realisasiItems = RealisasiItem::whereHas('realizasi.advance', fn ($query) => $period->apply($query, 'submission_date'))
-            ->get(['name', 'subtotal'])
-            ->map(fn ($item) => ['label' => (string) $item->name, 'amount' => (float) $item->subtotal]);
-
-        return $expenseItems->concat($realisasiItems)
-            ->filter(fn (array $item) => trim($item['label']) !== '')
-            ->groupBy(fn (array $item) => \Illuminate\Support\Str::of($item['label'])->squish()->lower()->toString())
-            ->map(fn ($group) => ['label' => \Illuminate\Support\Str::of($group->first()['label'])->squish()->toString(), 'amount' => (float) $group->sum('amount'), 'count' => $group->count()])
-            ->sortByDesc('amount')
-            ->take(8)
-            ->values();
-    }
-
-    /** [expense dibayar, advance dicairkan] pada periode itu. */
-    private function spentIn(ReportPeriod $period): array
-    {
-        $finance = app(FinanceOverview::class)->forPeriod($period);
-
-        return [$finance->expenses()['paid']['amount'], $finance->advances()['disbursed']['amount']];
     }
 
     /**

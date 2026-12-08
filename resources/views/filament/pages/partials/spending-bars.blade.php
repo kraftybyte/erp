@@ -1,6 +1,5 @@
 {{-- Daftar batang: $rows dari AnalyticsDashboard::shares() (label, amount, share). --}}
 @if(count($rows))
-    <p class="sr-lead">{{ $lead }}</p>
     <ul class="sr-bars">
         @foreach($rows as $row)
             <li class="sr-row">
@@ -11,5 +10,5 @@
         @endforeach
     </ul>
 @else
-    <p class="sr-empty">Belum ada expense yang dibayar atau advance yang dicairkan di periode ini.</p>
+    <p class="sr-empty">Belum ada pengeluaran di periode ini.</p>
 @endif
