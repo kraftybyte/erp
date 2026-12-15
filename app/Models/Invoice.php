@@ -213,8 +213,9 @@ class Invoice extends BaseInvoice
      * tidak diketahui. Sumber yang sama dipakai PDF, form, tombol Bayar,
      * laporan piutang, dan rekap faktur.
      *
-     * full = Grand Total item pelunasan ini sendiri (bukan total invoice DP),
-     * jadi item yang dikeluarkan atau dinolkan ikut mengubah tagihannya.
+     * full (invoice tertaut) = Grand Total item pelunasan ini sendiri, bukan
+     * total invoice DP, jadi item yang dikeluarkan atau dinolkan ikut
+     * mengubah tagihannya.
      * amount = yang sudah dibayar di invoice DP; selama DP itu belum lunas,
      * DP yang ditagihnya, supaya DP tidak ditagih dua kali.
      *
@@ -243,7 +244,8 @@ class Invoice extends BaseInvoice
             $amount  = (float) str_replace('.', '', $match[2]);
 
             if ($percent > 0 && $percent < 100 && $amount > 0) {
-                return ['percent' => $percent, 'amount' => $amount, 'full' => (float) $this->grand_total ?: $amount / ($percent / 100), 'settled' => true];
+                // Invoice lama: harga penuh dari catatan, karena Total sebagian invoice lama tidak sesuai catatannya.
+                return ['percent' => $percent, 'amount' => $amount, 'full' => $amount / ($percent / 100), 'settled' => true];
             }
         }
 
