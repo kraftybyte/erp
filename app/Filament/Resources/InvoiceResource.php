@@ -127,16 +127,18 @@ class InvoiceResource extends BaseInvoiceResource
             $subtotalItem =
                 $price * $qty;
 
-            // Discount adalah TOTAL (bukan per unit)
+            // Discount adalah TOTAL (bukan per unit). Baris potongan (harga
+            // negatif) tetap negatif; baris biasa tidak turun di bawah 0.
             $discountedSubtotal =
                 max(
                     $subtotalItem - $discount,
-                    0
+                    min($subtotalItem, 0)
                 );
 
+            // + 0.0: baris negatif tanpa PPN memberi -0.0, yang merusak checksum Livewire saat simpan.
             $vat =
                 $discountedSubtotal *
-                ($vatPercentage / 100);
+                ($vatPercentage / 100) + 0.0;
 
             $total =
                 $discountedSubtotal + $vat;
@@ -369,15 +371,16 @@ class InvoiceResource extends BaseInvoiceResource
 
                     ...PaymentTypeFields::make(),
 
-                    // Pelunasan menagih harga penuh dikurangi DP dari invoice ini
-                    // (Invoice::amountDue(), PDF, tombol Bayar).
+                    // Pelunasan menagih Grand Total itemnya dikurangi DP dari invoice ini
+                    // (Invoice::settledDp(), PDF, tombol Bayar).
                     Forms\Components\Select::make('parent_invoice_id')
                         ->label('Invoice DP')
                         ->visible(fn (Get $get) => $get('type_payment') === 'final_payment')
                         ->options(fn (Get $get, ?Invoice $record) => self::dpInvoiceOptions($get('_deal_id'), $get('nama_perusahaan'), $record?->id))
                         ->searchable()
+                        ->live()
                         ->placeholder('Pilih invoice DP-nya')
-                        ->helperText('Sisa tagihan = harga penuh dikurangi DP dari invoice ini.'),
+                        ->helperText('Sisa tagihan = Grand Total item di bawah dikurangi DP yang sudah dibayar di invoice ini.'),
 
                     Forms\Components\TextInput::make(
                         'po_number'
@@ -942,6 +945,12 @@ class InvoiceResource extends BaseInvoiceResource
 
                         ]),
 
+                    // Angka yang akan tercetak di PDF pelunasan, sebelum disimpan.
+                    Forms\Components\Placeholder::make('final_payment_preview')
+                        ->label('Tagihan pelunasan (seperti di PDF)')
+                        ->visible(fn (Get $get) => $get('type_payment') === 'final_payment')
+                        ->content(fn (Get $get, ?Invoice $record) => self::finalPaymentPreview($get, $record)),
+
                 ]),
 
             /* =====================================================
@@ -959,11 +968,36 @@ class InvoiceResource extends BaseInvoiceResource
                         ->label('Notes')
                         ->rows(3)
                         ->placeholder('Contoh: DP: 50% - Rp 20.000.000')
-                        ->hint('Akan terisi otomatis saat DP dibayar'),
+                        ->hint('Akan terisi otomatis saat DP dibayar')
+                        ->helperText('Ikut tercetak di PDF invoice.'),
 
                 ]),
 
         ]);
+    }
+
+    /**
+     * Total Tagihan, DP, dan Sisa pelunasan dari isi form yang belum disimpan,
+     * lewat Invoice::settledDp() yang sama dengan PDF.
+     */
+    public static function finalPaymentPreview(Get $get, ?Invoice $record): string
+    {
+        $invoice = (new Invoice)->forceFill([
+            'type_payment'      => 'final_payment',
+            'parent_invoice_id' => $get('parent_invoice_id') ?: null,
+            'grand_total'       => (float) $get('grand_total'),
+            'notes'             => $get('notes'),
+            'currency_id'       => $record?->currency_id,
+        ]);
+
+        $total = \App\Helpers\Money::rupiah($invoice->grand_total);
+
+        if (! $dp = $invoice->settledDp()) {
+            return "Total Tagihan {$total} · DP belum ada (pilih invoice DP-nya) · Sisa {$total}";
+        }
+
+        return "Total Tagihan {$total} · DP" . ($dp['settled'] ? ' (sudah bayar)' : ' (belum lunas)') . ' (−) ' . \App\Helpers\Money::rupiah($dp['amount'])
+            . ' · Sisa ' . \App\Helpers\Money::rupiah($invoice->amountDue());
     }
 
     /* =========================================================
@@ -1024,12 +1058,13 @@ class InvoiceResource extends BaseInvoiceResource
             $subtotalItem =
                 $price * $qty;
 
-            // Discount adalah TOTAL (bukan per unit)
+            // Discount adalah TOTAL (bukan per unit); baris potongan (harga
+            // negatif) tetap negatif, sama dengan PDF.
             $discountedSubtotal =
                 max(
                     $subtotalItem -
                     $discount,
-                    0
+                    min($subtotalItem, 0)
                 );
 
             $vat =

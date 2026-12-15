@@ -154,7 +154,7 @@ $notDp = $finals->filter(fn (Invoice $i) => $i->parentInvoice && $i->parentInvoi
 echo 'Pelunasan tertaut ke invoice yang bukan DP: ' . ($notDp->isEmpty() ? 'tidak ada' : $list($notDp->map(fn ($i) => "{$i->uuid} ← {$i->parentInvoice->uuid} ({$i->parentInvoice->type_payment})"))) . "\n";
 
 $changed = $finals->filter(fn (Invoice $i) => $i->parentInvoice && abs((float) $i->grand_total - (float) $i->parentInvoice->grand_total) > 1);
-echo 'Total pelunasan berbeda dari total invoice DP-nya (yang ditagih memakai total DP): ' . ($changed->isEmpty() ? 'tidak ada' : $changed->count() . "\n   "
+echo 'Total pelunasan berbeda dari total invoice DP-nya (yang ditagih memakai total pelunasan sendiri): ' . ($changed->isEmpty() ? 'tidak ada' : $changed->count() . "\n   "
     . $list($changed->map(fn ($i) => "{$i->uuid} " . $rupiah($i->grand_total) . " vs DP {$i->parentInvoice->uuid} " . $rupiah($i->parentInvoice->grand_total)), 10)) . "\n";
 
 $twice = $children->filter(fn ($group) => $group->count() > 1);

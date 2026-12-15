@@ -44,15 +44,17 @@ $dpPercentage = $isDP ? (int) str_replace('dp_', '', $typePayment) : 0;
 /*
  | INVOICE PELUNASAN
  |
- | DP yang sudah ditagih dari Invoice::settledDp(): invoice DP yang ditautkan
- | (parent_invoice_id), atau catatan "DP: 50% - Rp …" pada invoice lama.
- | Sumber yang sama dipakai tombol Bayar dan laporan piutang, sehingga "Sisa
- | Pembayaran" di sini sama dengan yang dianggap lunas oleh ERP.
+ | Total Tagihan = Grand Total item pelunasan ini, DP dari invoice DP yang
+ | ditautkan (atau catatan "DP: 50% - Rp …" pada invoice lama), lewat
+ | Invoice::settledDp(). Sumber yang sama dipakai form, tombol Bayar, dan
+ | laporan piutang, sehingga "Sisa Pembayaran" di sini sama dengan yang
+ | dianggap lunas oleh ERP.
  */
 $settledDp = $isFinalPayment ? $invoice->settledDp() : null;
 $dpPaidAmount = $settledDp['amount'] ?? 0;
 $dpPercentagePaid = $settledDp['percent'] ?? 0;
-$fullTotalAmount = $settledDp['full'] ?? $calcGrandTotal;
+$dpSettled = $settledDp['settled'] ?? false;
+$fullTotalAmount = $settledDp['full'] ?? 0;
 
 foreach ($invoiceItems as $item) {
     $price = (float) ($item->price ?? 0);
@@ -62,8 +64,9 @@ foreach ($invoiceItems as $item) {
 
     // Sub Total: price × qty
     $itemSubTotal = $price * $qty;
-    // After discount: subtotal - discount (discount adalah total, bukan per unit)
-    $itemAfterDiscount = max($itemSubTotal - $discount, 0);
+    // After discount: subtotal - discount (discount adalah total, bukan per unit).
+    // Baris potongan (harga negatif) tetap negatif; baris biasa tidak di bawah 0.
+    $itemAfterDiscount = max($itemSubTotal - $discount, min($itemSubTotal, 0));
     // VAT from price after discount
     $itemVat = $itemAfterDiscount * ($vatPercentage / 100);
     // Total per item: after discount + VAT
@@ -362,7 +365,7 @@ if ($isDP && $dpPercentage > 0 && $calcGrandTotal > 0) {
                             <span style="background-color: #007bff; color: white; padding: 2px 8px; border-radius: 4px; font-size: 10px;">Down Payment {{ $dpPercentage }}%</span>
                         @elseif($isFinalPayment)
                             <span style="background-color: #6f42c1; color: white; padding: 2px 8px; border-radius: 4px; font-size: 10px;">Final Payment</span>
-                            @if($dpPercentagePaid > 0 && $dpPaidAmount > 0)
+                            @if($dpSettled && $dpPercentagePaid > 0 && $dpPaidAmount > 0)
                             <br>
                             <span style="color: #6f42c1; font-size: 9px;">(DP {{ $dpPercentagePaid }}% - Rp {{ number_format($dpPaidAmount, 0, ',', '.') }} sudah dibayar)</span>
                             @endif
@@ -402,8 +405,8 @@ if ($isDP && $dpPercentage > 0 && $calcGrandTotal > 0) {
         $itemDiscount = (float) ($item->discount ?? 0);  // Discount TOTAL
         $itemVatPct = (float) ($item->vat_percentage ?? 0);
         $itemSubTotal = $itemPrice * $itemQty;
-        // Discount adalah total (bukan per unit)
-        $itemAfterDiscount = max($itemSubTotal - $itemDiscount, 0);
+        // Discount adalah total (bukan per unit); baris potongan tetap negatif.
+        $itemAfterDiscount = max($itemSubTotal - $itemDiscount, min($itemSubTotal, 0));
         $itemVat = $itemAfterDiscount * ($itemVatPct / 100);
         $itemTotal = $itemAfterDiscount + $itemVat;
 
@@ -472,9 +475,10 @@ if ($isDP && $dpPercentage > 0 && $calcGrandTotal > 0) {
                                 {{-- Format Final Payment Invoice - show DP info --}}
                                 <strong>Total Tagihan &emsp;:</strong> Rp{{ number_format($fullTotalAmount, 0, ',', '.') }}
                                 <br>
-                                <strong>DP {{ $dpPercentagePaid }}% (Sudah Bayar) &emsp;:</strong> <span style="color: #28a745;">(-) Rp{{ number_format($dpPaidAmount, 0, ',', '.') }}</span>
+                                {{-- Tanpa persen: DP dari invoice induk bukan persentase total item pelunasan ini. --}}
+                                <strong>DP{{ $dpSettled ? ' (Sudah Bayar)' : '' }} &emsp;:</strong> <span style="color: #28a745;">(-) Rp{{ number_format($dpPaidAmount, 0, ',', '.') }}</span>
                                 <br>
-                                <strong style="font-size: 14px;">Sisa Pembayaran &emsp;:</strong> <span style="font-size: 14px; color: #f04f29;">Rp{{ number_format(max(0, $fullTotalAmount - $dpPaidAmount), 0, ',', '.') }}</span>
+                                <strong style="font-size: 14px;">Sisa Pembayaran &emsp;:</strong> <span style="font-size: 14px; color: #f04f29;">Rp{{ number_format($invoice->amountDue(), 0, ',', '.') }}</span>
                             @elseif($isDP && $dpPercentage > 0)
                                 {{--
                                     Invoice DP menagih uang mukanya. Sisanya ditampilkan
@@ -505,6 +509,18 @@ if ($isDP && $dpPercentage > 0 && $calcGrandTotal > 0) {
                 </table>
             </div>
         </div>
+
+        @if (filled(trim((string) $invoice->notes)))
+        {{-- Kotak yang sama dengan PAYMENT DETAILS supaya sejajar. --}}
+        <div class="summary-box" style="text-align: left; line-height: 1.5;">
+            <div class="invoice-footer" style="font-size: 10px; padding: 0 20px 0 32px;">
+                <p>
+                    <strong>Catatan:</strong><br>
+                    {!! nl2br(e(trim($invoice->notes)), false) !!}
+                </p>
+            </div>
+        </div>
+        @endif
 
         @if ($invoice->type === 'sale')
         <?php
