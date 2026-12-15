@@ -234,7 +234,8 @@ class FakturCollector
                 continue;
             }
 
-            $base = max((float) $item->price * (float) ($item->qty ?? 1) - (float) $item->discount, 0);
+            $line = (float) $item->price * (float) ($item->qty ?? 1);
+            $base = max($line - (float) $item->discount, min($line, 0)); // baris potongan tetap negatif, sama dengan PDF
             $dpp += $base;
             $ppn += $base * $rate / 100;
         }
@@ -263,12 +264,17 @@ class FakturCollector
             return [1.0, 'Full payment', null];
         }
 
-        // Sumber DP yang sama dengan PDF dan tombol Bayar (Invoice::settledDp()).
-        $paidDp = $invoice->settledDp()['percent'] ?? null;
+        // Porsi yang ditagih = Grand Total pelunasan dikurangi DP, sumber yang
+        // sama dengan PDF dan tombol Bayar (Invoice::settledDp()).
+        $dp = $invoice->settledDp();
 
-        return $paidDp !== null && $paidDp > 0 && $paidDp < 100
-            ? [1 - $paidDp / 100, 'Pelunasan ' . (100 - $paidDp) . '%', null]
-            : [1.0, 'Pelunasan', 'Persen DP-nya tidak diketahui, jadi DPP dan PPN dihitung penuh. Periksa sebelum lapor.'];
+        if ($dp !== null && $dp['full'] > 0) {
+            $share = max(1 - $dp['amount'] / $dp['full'], 0);
+
+            return [$share, 'Pelunasan ' . round($share * 100) . '%', null];
+        }
+
+        return [1.0, 'Pelunasan', 'DP-nya tidak diketahui, jadi DPP dan PPN dihitung penuh. Periksa sebelum lapor.'];
     }
 
     /**

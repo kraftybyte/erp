@@ -207,13 +207,18 @@ class Invoice extends BaseInvoice
     }
 
     /**
-     * DP yang sudah ditagih sebelum invoice pelunasan ini: dari invoice DP yang
+     * DP yang dipotong dari invoice pelunasan ini: dari invoice DP yang
      * ditautkan (parent_invoice_id), atau, untuk invoice lama tanpa tautan,
      * catatan "DP: 50% - Rp 20.000.000". Null bila bukan pelunasan atau DP-nya
-     * tidak diketahui. Sumber yang sama dipakai PDF, tombol Bayar, laporan
-     * piutang, dan rekap faktur.
+     * tidak diketahui. Sumber yang sama dipakai PDF, form, tombol Bayar,
+     * laporan piutang, dan rekap faktur.
      *
-     * @return array{percent: int, amount: float, full: float}|null  full = harga penuh pekerjaan
+     * full = Grand Total item pelunasan ini sendiri (bukan total invoice DP),
+     * jadi item yang dikeluarkan atau dinolkan ikut mengubah tagihannya.
+     * amount = yang sudah dibayar di invoice DP; selama DP itu belum lunas,
+     * DP yang ditagihnya, supaya DP tidak ditagih dua kali.
+     *
+     * @return array{percent: int, amount: float, full: float, settled: bool}|null
      */
     public function settledDp(): ?array
     {
@@ -222,15 +227,15 @@ class Invoice extends BaseInvoice
         }
 
         if ($this->parent_invoice_id && ($dp = $this->parentInvoice)) {
-            $full    = (float) $dp->grand_total ?: (float) $this->grand_total;
-            $percent = $dp->dpPercentage();
-            $amount  = $percent !== null ? round($full * $percent / 100, $dp->isRupiah() ? 0 : 2) : (float) $dp->paid;
+            $settled = $dp->status === 'paid';
+            $amount  = $settled || $dp->dpPercentage() === null ? (float) $dp->paid : $dp->amountDue();
+            $full    = (float) $this->grand_total;
 
-            if ($percent === null && $amount <= 0) {
+            if ($amount <= 0) {
                 return null;
             }
 
-            return ['percent' => (int) ($percent ?? round($amount / max($full, 1) * 100)), 'amount' => $amount, 'full' => $full];
+            return ['percent' => $dp->dpPercentage() ?? (int) round($amount / max($full, 1) * 100), 'amount' => $amount, 'full' => $full, 'settled' => $settled];
         }
 
         if (preg_match('/DP[:\s]*(\d+)%\s*[-–:]*\s*[Rr]p\s*([\d.,]+)/i', trim((string) $this->notes), $match)) {
@@ -238,7 +243,7 @@ class Invoice extends BaseInvoice
             $amount  = (float) str_replace('.', '', $match[2]);
 
             if ($percent > 0 && $percent < 100 && $amount > 0) {
-                return ['percent' => $percent, 'amount' => $amount, 'full' => $amount / ($percent / 100)];
+                return ['percent' => $percent, 'amount' => $amount, 'full' => (float) $this->grand_total ?: $amount / ($percent / 100), 'settled' => true];
             }
         }
 
@@ -250,9 +255,8 @@ class Invoice extends BaseInvoice
      *
      * Invoice DP menagih DP-nya: persentase dari harga penuh (grand_total
      * menyimpan harga penuh pekerjaan). Invoice pelunasan menagih sisanya:
-     * harga penuh dikurangi DP yang sudah ditagih, sama dengan "Sisa
-     * Pembayaran" di PDF. Dulu pelunasan ditagih penuh, sehingga yang sudah
-     * dibayar klien sesuai PDF tetap tercatat belum lunas.
+     * Grand Total itemnya dikurangi DP (settledDp()), sama dengan "Sisa
+     * Pembayaran" di PDF.
      */
     public function amountDue(): float
     {

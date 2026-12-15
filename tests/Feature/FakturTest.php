@@ -54,7 +54,7 @@ class FakturTest extends TestCase
         ]);
         $dp      = $this->invoice([['price' => 10_000_000, 'vat_percentage' => 11]], ['type_payment' => 'dp_30']);
         $final   = $this->invoice([['price' => 10_000_000, 'vat_percentage' => 11]], ['type_payment' => 'final_payment', 'parent_invoice_id' => $dp->id]);
-        $lama    = $this->invoice([['price' => 10_000_000, 'vat_percentage' => 11]], ['type_payment' => 'final_payment', 'notes' => "DP: 50% - Rp 5.000.000\n"]);
+        $lama    = $this->invoice([['price' => 10_000_000, 'vat_percentage' => 11]], ['type_payment' => 'final_payment', 'notes' => "DP: 50% - Rp 5.550.000\n"]);
         $entah   = $this->invoice([['price' => 2_000_000, 'vat_percentage' => 11]], ['type_payment' => 'final_payment', 'faktur' => '-']);
         $tanpaPpn = $this->invoice([['price' => 3_000_000, 'vat_percentage' => 0]]);
         $batal   = $this->invoice([['price' => 3_000_000, 'vat_percentage' => 11]], ['status' => 'cancelled']);
@@ -280,6 +280,8 @@ class FakturTest extends TestCase
             'due_date'        => self::BULAN . '-28',
             'paid'            => 0,
             'currency_id'     => 66,
+            // Grand Total seperti form: item + PPN-nya.
+            'grand_total'     => collect($items)->sum(fn ($item) => ($item['price'] - ($item['discount'] ?? 0)) * (1 + ($item['vat_percentage'] ?? 0) / 100)),
         ]);
 
         foreach ($items as $item) {

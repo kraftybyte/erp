@@ -170,7 +170,87 @@ class PelunasanTest extends TestCase
         $this->assertNull($final->fresh()->parent_invoice_id);
     }
 
+    public function test_pdf_pelunasan_dihitung_dari_item_pelunasan_sendiri(): void
+    {
+        // Pekerjaan Rp 66,5 jt, DP 50% sudah dibayar Rp 33,25 jt.
+        $dp = $this->invoice(['type_payment' => 'dp_50', 'subtotal' => 66_500_000, 'total' => 66_500_000, 'grand_total' => 66_500_000, 'paid' => 33_250_000, 'status' => 'paid']);
+
+        // Di pelunasan diberi diskon dan dua item dinolkan: Grand Total Rp 58,875 jt.
+        $final = $this->invoice([
+            'type_payment' => 'final_payment', 'parent_invoice_id' => $dp->id, 'notes' => 'Dua item LOVE tidak jadi dipasang.',
+            'subtotal' => 63_300_000, 'total_discount' => 4_425_000, 'total' => 58_875_000, 'grand_total' => 58_875_000,
+        ]);
+        foreach ([['Booth', 63_300_000, 4_425_000], ['LOVE kiri', 0, 0], ['LOVE kanan', 0, 0]] as [$item, $price, $discount]) {
+            $final->invoicesItems()->create(['item' => $item, 'qty' => 1, 'price' => $price, 'original_price' => $price, 'discount' => $discount, 'vat_percentage' => 0, 'vat' => 0, 'total' => $price - $discount]);
+        }
+
+        // Dulu Total Tagihan diambil dari invoice DP (Rp 66,5 jt), sisanya Rp 33,25 jt.
+        $this->assertEquals(25_625_000, $final->amountDue());
+
+        $pdf = $this->pdfText($final);
+        $this->assertStringContainsString('Total Tagihan : Rp58.875.000', $pdf);
+        $this->assertStringContainsString('DP (Sudah Bayar) : (-) Rp33.250.000', $pdf);
+        $this->assertStringContainsString('Sisa Pembayaran : Rp25.625.000', $pdf);
+        $this->assertStringContainsString('Catatan: Dua item LOVE tidak jadi dipasang.', $pdf);
+    }
+
+    public function test_dp_yang_dipotong_adalah_yang_dibayar_di_invoice_dp(): void
+    {
+        // Ditandai lunas walau klien hanya membayar Rp 2,5 jt dari DP Rp 3 jt.
+        $dp    = $this->invoice(['type_payment' => 'dp_30', 'paid' => 2_500_000, 'status' => 'paid']);
+        $final = $this->invoice(['type_payment' => 'final_payment', 'parent_invoice_id' => $dp->id]);
+
+        $this->assertEquals(7_500_000, $final->amountDue());
+
+        // DP belum lunas: DP yang ditagihnya yang dipotong, supaya tidak ditagih dua kali.
+        $dp->update(['status' => 'partial']);
+        $this->assertEquals(7_000_000, $final->fresh()->amountDue());
+    }
+
+    public function test_form_pelunasan_menampilkan_tagihan_sebelum_disimpan(): void
+    {
+        $dp    = $this->invoice(['type_payment' => 'dp_30', 'paid' => 3_000_000, 'status' => 'paid']);
+        $final = $this->invoice(['type_payment' => 'final_payment', 'parent_invoice_id' => $dp->id]);
+        $final->invoicesItems()->create(['item' => 'Booth 3x3', 'qty' => 1, 'price' => 10_000_000, 'original_price' => 10_000_000, 'discount' => 0, 'vat_percentage' => 0, 'vat' => 0, 'total' => 10_000_000]);
+
+        $form = Livewire::test(EditInvoice::class, ['record' => $final->getRouteKey()])
+            ->assertSee('Total Tagihan Rp 10.000.000 · DP (sudah bayar) (−) Rp 3.000.000 · Sisa Rp 7.000.000');
+
+        $key = array_key_first($form->get('data.invoicesItems'));
+        $form->set("data.invoicesItems.{$key}.price", 8_000_000)
+            ->assertSee('Total Tagihan Rp 8.000.000 · DP (sudah bayar) (−) Rp 3.000.000 · Sisa Rp 5.000.000')
+            ->set('data.parent_invoice_id', null)
+            ->assertSee('Total Tagihan Rp 8.000.000 · DP belum ada (pilih invoice DP-nya) · Sisa Rp 8.000.000');
+    }
+
+    public function test_baris_potongan_negatif_mengurangi_total(): void
+    {
+        $invoice = $this->invoice([]);
+        $invoice->invoicesItems()->create(['item' => 'Booth 3x3', 'qty' => 1, 'price' => 10_000_000, 'original_price' => 10_000_000, 'discount' => 0, 'vat_percentage' => 0, 'vat' => 0, 'total' => 10_000_000]);
+        $invoice->invoicesItems()->create(['item' => 'Potongan', 'qty' => 1, 'price' => 0, 'original_price' => 0, 'discount' => 0, 'vat_percentage' => 0, 'vat' => 0, 'total' => 0]);
+
+        $form = Livewire::test(EditInvoice::class, ['record' => $invoice->getRouteKey()]);
+        $key  = collect($form->get('data.invoicesItems'))->search(fn ($item) => $item['item'] === 'Potongan');
+
+        // Dulu baris negatif dihitung Rp 0.
+        $form->set("data.invoicesItems.{$key}.price", -1_000_000)
+            ->assertSet("data.invoicesItems.{$key}.total", -1_000_000)
+            ->assertSet('data.grand_total', 9_000_000)
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertEquals(9_000_000, (float) $invoice->fresh()->grand_total);
+        $this->assertStringContainsString('Grand Total : Rp9.000.000', $this->pdfText($invoice->fresh()));
+    }
+
     // =================================================================
+
+    private function pdfText(Invoice $invoice): string
+    {
+        $html = view('pdf.invoice-dynamic', ['invoice' => $invoice, 'themeColor' => '#f04f29', 'settings' => []])->render();
+
+        return preg_replace('/[\s\x{00A0}\x{2003}]+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    }
 
     private function invoice(array $attributes): Invoice
     {
