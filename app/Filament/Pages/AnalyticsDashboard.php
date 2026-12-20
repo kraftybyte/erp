@@ -33,7 +33,7 @@ class AnalyticsDashboard extends Page
 
     protected static ?string $navigationIcon = 'heroicon-o-presentation-chart-line';
     protected static ?string $navigationLabel = 'Financial Analytics';
-    protected static ?string $title = 'Financial Analytics Dashboard';
+    protected static ?string $title = 'Analytics';
     protected static ?int $navigationSort = 5;
 
     public static function getNavigationLabel(): string
@@ -319,21 +319,20 @@ class AnalyticsDashboard extends Page
     public function getSpendingReport(): array
     {
         $period = ReportPeriod::between(Carbon::parse($this->dateFrom ?? now()->startOfMonth()), Carbon::parse($this->dateTo ?? now()));
-        $before = $this->previousPeriod($period);
 
-        // Tren: bulan-bulan periode itu (tahun ini = Jan–Des), minimal 6 dan maksimal 12 bulan.
+        // Per bulan: bulan-bulan periode itu (tahun ini = Jan–Des), minimal 6 dan maksimal 12;
+        // bulan tanpa uang masuk maupun keluar tidak ditampilkan.
         $from   = CarbonImmutable::parse($period->from);
         $to     = CarbonImmutable::parse($period->to);
         $months = min(max(($to->year - $from->year) * 12 + $to->month - $from->month + 1, 6), 12);
 
-        $range    = ReportPeriod::between(min($from, $to->startOfMonth()->subMonthsNoOverflow($months - 1), CarbonImmutable::parse($before->from)), $to);
+        $range    = ReportPeriod::between(min($from, $to->startOfMonth()->subMonthsNoOverflow($months - 1)), $to);
         $lines    = $this->spendLines($range);
         $inLines  = $this->moneyInLines($range);
         $current  = $lines->filter(fn (array $line) => $period->contains($line['date']))->values();
         $expense  = (float) $current->where('type', 'expense')->sum('amount');
         $advance  = (float) $current->where('type', 'advance')->sum('amount');
         $spent    = $expense + $advance;
-        $previous = (float) $lines->filter(fn (array $line) => $before->contains($line['date']))->sum('amount');
         $received = $inLines->filter(fn (array $line) => $period->contains($line['date']));
         $moneyIn  = (float) $received->sum('amount');
         $fromClients = (float) $received->where('client', true)->sum('amount');
@@ -348,30 +347,25 @@ class AnalyticsDashboard extends Page
             $out   = $lines->filter(fn (array $line) => $range->contains($line['date']));
 
             return [
-                'label'   => $month->locale('id')->translatedFormat('M Y'),
-                'in'      => (float) $inLines->filter(fn (array $line) => $range->contains($line['date']))->sum('amount'),
-                'expense' => (float) $out->where('type', 'expense')->sum('amount'),
-                'advance' => (float) $out->where('type', 'advance')->sum('amount'),
-                'total'   => (float) $out->sum('amount'),
+                'label' => $month->locale('id')->translatedFormat('M Y'),
+                'in'    => (float) $inLines->filter(fn (array $line) => $range->contains($line['date']))->sum('amount'),
+                'out'   => (float) $out->sum('amount'),
             ];
-        });
+        })->filter(fn (array $month) => $month['in'] > 0 || $month['out'] > 0)->values();
 
         return [
             'period'   => $period->label(),
-            'summary'  => $this->spendingSummary($moneyIn, $spent, $expense, $advance, $previous, $before->label(), $categories->first()),
             'cards'    => [
                 ['label' => 'Uang masuk', 'value' => $moneyIn, 'tone' => 'success',
                     'note' => $moneyIn - $fromClients > 0
-                        ? 'Pembayaran klien ' . Money::short($fromClients) . ' · lainnya ' . Money::short($moneyIn - $fromClients)
-                        : 'Pembayaran klien, menurut tanggal bayar'],
+                        ? 'Dari klien ' . Money::short($fromClients) . ' · lainnya ' . Money::short($moneyIn - $fromClients)
+                        : 'Dari pembayaran klien'],
                 ['label' => 'Uang keluar', 'value' => $spent, 'tone' => 'danger',
-                    'note' => 'Nota expense ' . Money::short($expense) . ' · nota advance ' . Money::short($advance),
-                    'change' => $previous > 0 ? ['percent' => (int) round(($spent - $previous) / $previous * 100), 'label' => $before->label()] : null],
+                    'note' => 'Expense ' . Money::short($expense) . ' · advance ' . Money::short($advance)],
                 ['label' => 'Selisih', 'value' => $moneyIn - $spent, 'tone' => $moneyIn - $spent < 0 ? 'danger' : 'success', 'signed' => true,
-                    'note' => 'Uang masuk dikurangi uang keluar'],
+                    'note' => 'Masuk − keluar'],
             ],
             'trend'      => $trend,
-            'trend_max'  => max((float) $trend->max('total'), (float) $trend->max('in'), 1),
             'categories' => $categories,
             'projects'   => $this->shares($current->map(fn (array $line) => ['label' => $line['project'], 'amount' => $line['amount']]), $spent),
             'people'     => $this->shares($current->map(fn (array $line) => ['label' => $line['person'], 'amount' => $line['amount']]), $spent),
@@ -457,7 +451,7 @@ class AnalyticsDashboard extends Page
      * Satu advance: ringkasan dan semua struk realisasinya, tidak dibatasi
      * periode. Struk lama tanpa tanggal memakai tanggal batch-nya diunggah.
      *
-     * @return array{advance: Advance, cards: array, items: \Illuminate\Support\Collection, undated: int, range: ?string}|null
+     * @return array{advance: Advance, cards: array, items: \Illuminate\Support\Collection}|null
      */
     public function getAdvanceReport(): ?array
     {
@@ -484,21 +478,17 @@ class AnalyticsDashboard extends Page
         $receipts = (float) $items->sum('amount');
         $returned = (float) Transaction::where('reference_type', 'advance_return')->where('reference_id', $advance->id)->sum('amount');
         $rest     = (float) $advance->amount - $receipts - $returned;
-        $dated    = $items->where('dated', true)->pluck('date');
 
         return [
             'advance' => $advance,
             'cards'   => [
                 ['label' => 'Diajukan', 'value' => (float) $advance->amount, 'tone' => 'strong', 'note' => $advance->submission_date?->locale('id')->translatedFormat('j M Y') ?? '-'],
-                ['label' => 'Nota masuk', 'value' => $receipts, 'tone' => 'danger', 'note' => $items->count() . ' struk di ' . $advance->realizasis->count() . ' batch'],
+                ['label' => 'Sudah ada nota', 'value' => $receipts, 'tone' => 'danger', 'note' => $items->count() . ' struk'],
                 $rest >= 0
-                    ? ['label' => 'Sisa', 'value' => $rest, 'tone' => 'info', 'note' => 'Diajukan − nota' . ($returned > 0 ? ' − dikembalikan ' . Money::short($returned) : '')]
-                    : ['label' => 'Lebih dari pengajuan', 'value' => -$rest, 'tone' => 'warning', 'note' => 'Nota melebihi yang diajukan'],
-                ['label' => 'Dibayar ke pengaju', 'value' => (float) $advance->paid, 'tone' => 'strong', 'note' => $advance->getStatusLabel()],
+                    ? ['label' => 'Belum ada nota', 'value' => $rest, 'tone' => 'info', 'note' => $returned > 0 ? 'Setelah dikembalikan ' . Money::short($returned) : 'Diajukan − sudah ada nota']
+                    : ['label' => 'Nota lebih dari pengajuan', 'value' => -$rest, 'tone' => 'warning', 'note' => 'Nota melebihi yang diajukan'],
             ],
             'items'   => $items,
-            'undated' => $items->where('dated', false)->count(),
-            'range'   => $dated->isEmpty() ? null : Carbon::parse($dated->min())->locale('id')->translatedFormat('j M Y') . ' – ' . Carbon::parse($dated->max())->locale('id')->translatedFormat('j M Y'),
         ];
     }
 
@@ -523,45 +513,6 @@ class AnalyticsDashboard extends Page
     }
 
     /**
-     * Kalimat pembuka laporan.
-     *
-     * @return array<int, string>
-     */
-    private function spendingSummary(float $moneyIn, float $spent, float $expense, float $advance, float $previous, string $previousLabel, ?array $topCategory): array
-    {
-        if ($spent <= 0 && $moneyIn <= 0) {
-            return ['Belum ada uang masuk atau keluar di periode ini.'];
-        }
-
-        $net   = $moneyIn - $spent;
-        $lines = ['Uang masuk ' . Money::short($moneyIn) . ', uang keluar ' . Money::short($spent) . ': '
-            . ($net >= 0 ? 'lebih ' . Money::short($net) . '.' : 'kurang ' . Money::short($net) . '.')];
-
-        if ($spent <= 0) {
-            return $lines;
-        }
-
-        $line = 'Uang keluar menurut nota: expense ' . Money::short($expense) . ', advance ' . Money::short($advance) . '.';
-
-        if ($previous > 0) {
-            $change = (int) round(($spent - $previous) / $previous * 100);
-            $line  .= ' ' . match (true) {
-                $change > 0 => "Naik {$change}% dari {$previousLabel} (" . Money::short($previous) . ').',
-                $change < 0 => 'Turun ' . abs($change) . "% dari {$previousLabel} (" . Money::short($previous) . ').',
-                default     => "Sama dengan {$previousLabel}.",
-            };
-        }
-
-        $lines[] = $line;
-
-        if ($topCategory && $topCategory['share'] >= 1 && $topCategory['label'] !== 'Tanpa kategori') {
-            $lines[] = "Paling banyak untuk {$topCategory['label']}: " . Money::short($topCategory['amount']) . " ({$topCategory['share']}%).";
-        }
-
-        return $lines;
-    }
-
-    /**
      * Gabungkan baris berlabel sama, terbesar dulu, dengan porsinya dari $total.
      * Lebih dari 8 baris: sisanya jadi "Lainnya".
      *
@@ -581,26 +532,6 @@ class AnalyticsDashboard extends Page
         }
 
         return $grouped->map(fn (array $row) => $row + ['share' => $total > 0 ? (int) round($row['amount'] / $total * 100) : 0]);
-    }
-
-    /**
-     * Pembanding: bulan penuh dengan bulan-bulan penuh sebelumnya (Desember →
-     * November), rentang lain dengan rentang sepanjang itu tepat sebelumnya.
-     */
-    private function previousPeriod(ReportPeriod $period): ReportPeriod
-    {
-        $from = CarbonImmutable::parse($period->from);
-        $to   = CarbonImmutable::parse($period->to);
-
-        if ($from->eq($from->startOfMonth()) && $to->eq($to->endOfMonth()->startOfDay())) {
-            $months = ($to->year - $from->year) * 12 + $to->month - $from->month + 1;
-
-            return ReportPeriod::between($from->subMonthsNoOverflow($months), $from->subDay());
-        }
-
-        $days = (int) round(abs($from->diffInDays($to))) + 1;
-
-        return ReportPeriod::between($from->subDays($days), $from->subDay());
     }
 
     // ============================================

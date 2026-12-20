@@ -90,16 +90,10 @@ class AnalyticsDashboardTest extends TestCase
         $this->assertSame('Januari 2020', $report['period']);
         $this->assertSame(['Uang masuk', 'Uang keluar', 'Selisih'], array_column($report['cards'], 'label'));
         $this->assertEquals(2_500_000, $report['cards'][0]['value'], 'Pembayaran klien 2 jt + setoran 500 rb; sisa advance tidak.');
-        $this->assertSame('Pembayaran klien Rp 2 jt · lainnya Rp 500 rb', $report['cards'][0]['note']);
+        $this->assertSame('Dari klien Rp 2 jt · lainnya Rp 500 rb', $report['cards'][0]['note']);
         $this->assertEquals(1_200_000, $report['cards'][1]['value'], 'Nota expense 300 rb + 200 rb (pending ikut), nota advance 600 rb + 100 rb; yang ditolak tidak ikut.');
-        $this->assertSame(['percent' => 100, 'label' => 'Desember 2019'], $report['cards'][1]['change']);
+        $this->assertSame('Expense Rp 500 rb · advance Rp 700 rb', $report['cards'][1]['note']);
         $this->assertEquals(1_300_000, $report['cards'][2]['value']);
-
-        $this->assertSame([
-            'Uang masuk Rp 2,5 jt, uang keluar Rp 1,2 jt: lebih Rp 1,3 jt.',
-            'Uang keluar menurut nota: expense Rp 500 rb, advance Rp 700 rb. Naik 100% dari Desember 2019 (Rp 600 rb).',
-            'Paling banyak untuk Produksi: Rp 700 rb (58%).',
-        ], $report['summary']);
 
         $this->assertSame([
             ['label' => 'Produksi', 'amount' => 700_000.0, 'share' => 58],
@@ -108,13 +102,14 @@ class AnalyticsDashboardTest extends TestCase
         ], $report['categories']->all());
         $this->assertSame(['Tes Sari', 'Tes Budi'], $report['people']->pluck('label')->all());
         $this->assertSame(['Sewa kamera', 'Kabel'], $report['items']->pluck('label')->all());
-        $this->assertSame(['Agt 2019', 'Sep 2019', 'Okt 2019', 'Nov 2019', 'Des 2019', 'Jan 2020'], $report['trend']->pluck('label')->all());
-        $this->assertEquals([0, 600_000, 1_200_000], $report['trend']->slice(3)->pluck('total')->all(), 'November (advance diajukan dan dicairkan) kosong: keluar menurut nota.');
-        $this->assertEquals(2_500_000, $report['trend']->last()['in']);
+        // Per bulan: hanya bulan yang ada uang masuk/keluarnya. November (advance diajukan dan dicairkan) kosong: keluar menurut nota.
+        $this->assertSame(['Des 2019', 'Jan 2020'], $report['trend']->pluck('label')->all());
+        $this->assertEquals([600_000, 1_200_000], $report['trend']->pluck('out')->all());
+        $this->assertEquals([0, 2_500_000], $report['trend']->pluck('in')->all());
 
-        // Setahun penuh: tren Januari–Desember.
+        // Setahun penuh: mulai Januari, jadi Desember 2019 tidak ikut.
         $page->dateTo = '2020-12-31';
-        $this->assertSame(['Jan 2020', 'Des 2020'], [$page->getSpendingReport()['trend']->first()['label'], $page->getSpendingReport()['trend']->last()['label']]);
+        $this->assertSame(['Jan 2020'], $page->getSpendingReport()['trend']->pluck('label')->all());
     }
 
     public function test_tab_advance_lama_dibuka_sebagai_laporan_advance_expense(): void
@@ -128,8 +123,8 @@ class AnalyticsDashboardTest extends TestCase
             ->test(AnalyticsDashboard::class)
             ->assertSet('activeTab', 'expenses')
             ->assertSeeHtml('Advance & Expense')
-            ->assertSee('Dipakai untuk apa')
-            ->assertSee('Uang muka yang belum beres')
+            ->assertSee('Uang keluar untuk apa')
+            ->assertSee('Advance yang notanya belum lengkap')
             ->assertDontSee('Advance Analysis');
     }
 
@@ -166,21 +161,20 @@ class AnalyticsDashboardTest extends TestCase
         $this->assertSame(['Lighting', 'Sewa kamera', 'Kabel'], $report['items']->pluck('name')->all(), 'Urut tanggal struk; tanpa tanggal memakai tanggal batch.');
         $this->assertSame([true, true, false], $report['items']->pluck('dated')->all());
         $this->assertSame('2020-01-20', $report['items'][2]['date']);
-        $this->assertSame(1, $report['undated']);
-        $this->assertSame('28 Des 2019 – 12 Jan 2020', $report['range']);
-        $this->assertSame(['Diajukan', 'Nota masuk', 'Sisa', 'Dibayar ke pengaju'], array_column($report['cards'], 'label'));
-        $this->assertEquals([1_000_000, 900_000, 50_000, 1_000_000], array_column($report['cards'], 'value'), 'Sisa = diajukan − nota − dikembalikan.');
-        $this->assertSame('3 struk di 2 batch', $report['cards'][1]['note']);
+        $this->assertSame(['Diajukan', 'Sudah ada nota', 'Belum ada nota'], array_column($report['cards'], 'label'));
+        $this->assertEquals([1_000_000, 900_000, 50_000], array_column($report['cards'], 'value'), 'Belum ada nota = diajukan − nota − dikembalikan.');
+        $this->assertSame(['3 struk', 'Setelah dikembalikan Rp 50 rb'], [$report['cards'][1]['note'], $report['cards'][2]['note']]);
 
         Livewire::withQueryParams(['activeTab' => 'expenses', 'advance' => (string) $advance->id])
             ->test(AnalyticsDashboard::class)
-            ->assertSee('Advance #' . $advance->id)
+            ->assertSee('Kembali ke semua')
             ->assertSee('Sewa kamera')
-            ->assertSee('Total nota')
-            ->assertDontSee('Dipakai untuk apa')
+            ->assertSee('2 × Rp 100.000')
+            ->assertSee('tanggal upload')
+            ->assertDontSee('Uang keluar untuk apa')
             ->set('advanceId', '')
-            ->assertSee('Dipakai untuk apa')
-            ->assertDontSee('Total nota');
+            ->assertSee('Uang keluar untuk apa')
+            ->assertDontSee('Kembali ke semua');
     }
 
     public function test_nominal_ringkas(): void

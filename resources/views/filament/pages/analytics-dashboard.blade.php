@@ -206,7 +206,7 @@ $rgba = function ($hex, $opacity) {
         }
 
         .filter-input {
-            width: 220px;
+            width: 160px;
             max-width: 100%;
             height: 40px;
             padding: 0 .75rem;
@@ -1092,7 +1092,7 @@ $rgba = function ($hex, $opacity) {
             <div class="filter-group">
 
                 <span class="filter-label">
-                    Quick Filters
+                    Periode
                 </span>
 
                 <div class="quick-filters">
@@ -1102,7 +1102,7 @@ $rgba = function ($hex, $opacity) {
                         wire:click="setDateRange('today')"
                         class="quick-btn {{ $dateRange === 'today' ? 'active' : '' }}"
                     >
-                        Today
+                        Hari ini
                     </button>
 
                     <button
@@ -1110,7 +1110,7 @@ $rgba = function ($hex, $opacity) {
                         wire:click="setDateRange('this_week')"
                         class="quick-btn {{ $dateRange === 'this_week' ? 'active' : '' }}"
                     >
-                        This Week
+                        Minggu ini
                     </button>
 
                     <button
@@ -1118,7 +1118,7 @@ $rgba = function ($hex, $opacity) {
                         wire:click="setDateRange('this_month')"
                         class="quick-btn {{ $dateRange === 'this_month' ? 'active' : '' }}"
                     >
-                        This Month
+                        Bulan ini
                     </button>
 
                     <button
@@ -1126,7 +1126,7 @@ $rgba = function ($hex, $opacity) {
                         wire:click="setDateRange('last_month')"
                         class="quick-btn {{ $dateRange === 'last_month' ? 'active' : '' }}"
                     >
-                        Last Month
+                        Bulan lalu
                     </button>
 
                     <button
@@ -1134,7 +1134,7 @@ $rgba = function ($hex, $opacity) {
                         wire:click="setDateRange('this_quarter')"
                         class="quick-btn {{ $dateRange === 'this_quarter' ? 'active' : '' }}"
                     >
-                        This Quarter
+                        Kuartal ini
                     </button>
 
                     <button
@@ -1142,7 +1142,7 @@ $rgba = function ($hex, $opacity) {
                         wire:click="setDateRange('this_year')"
                         class="quick-btn {{ $dateRange === 'this_year' ? 'active' : '' }}"
                     >
-                        This Year
+                        Tahun ini
                     </button>
 
                 </div>
@@ -1153,7 +1153,7 @@ $rgba = function ($hex, $opacity) {
             <div class="filter-group">
 
                 <span class="filter-label">
-                    From
+                    Dari
                 </span>
 
                 <input
@@ -1168,7 +1168,7 @@ $rgba = function ($hex, $opacity) {
             <div class="filter-group">
 
                 <span class="filter-label">
-                    To
+                    Sampai
                 </span>
 
                 <input
@@ -1194,7 +1194,7 @@ $rgba = function ($hex, $opacity) {
                 class="tab-btn @if($activeTab === 'overview') active @endif"
             >
                 <x-heroicon-o-chart-pie class="tab-icon" />
-                Overview
+                Ringkasan
             </button>
 
             <button
@@ -1203,7 +1203,7 @@ $rgba = function ($hex, $opacity) {
                 class="tab-btn @if($activeTab === 'revenue') active @endif"
             >
                 <x-heroicon-o-banknotes class="tab-icon" />
-                Revenue
+                Pendapatan
             </button>
 
             <button
@@ -1221,7 +1221,7 @@ $rgba = function ($hex, $opacity) {
                 class="tab-btn @if($activeTab === 'transactions') active @endif"
             >
                 <x-heroicon-o-building-library class="tab-icon" />
-                Transactions
+                Transaksi
             </button>
 
             <button
@@ -1239,7 +1239,7 @@ $rgba = function ($hex, $opacity) {
                 class="tab-btn @if($activeTab === 'projects') active @endif"
             >
                 <x-heroicon-o-folder class="tab-icon" />
-                Projects
+                Project
             </button>
 
             <button
@@ -1248,7 +1248,7 @@ $rgba = function ($hex, $opacity) {
                 class="tab-btn @if($activeTab === 'assets') active @endif"
             >
                 <x-heroicon-o-building-office class="tab-icon" />
-                Assets
+                Aset
             </button>
 
         </div>
@@ -1275,7 +1275,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-banknotes class="stat-icon" />
-                            Total Revenue
+                            Pendapatan (semua)
                         </span>
 
                         <span class="stat-mini-value text-success">
@@ -1293,7 +1293,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-credit-card class="stat-icon" />
-                            Nota expense
+                            Expense (semua)
                         </span>
 
                         <span class="stat-mini-value text-danger">
@@ -1311,7 +1311,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-credit-card class="stat-icon" />
-                            Nota advance
+                            Advance (semua)
                         </span>
 
                         <span class="stat-mini-value text-warning">
@@ -1329,7 +1329,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-scale class="stat-icon" />
-                            Balance
+                            Saldo rekening
                         </span>
 
                         <span class="stat-mini-value text-primary">
@@ -1359,7 +1359,7 @@ $rgba = function ($hex, $opacity) {
 
                             <h3 class="card-body-title">
                                 <x-heroicon-o-arrow-trending-up class="section-icon" />
-                                Cash Flow
+                                Bulan ini
                             </h3>
 
                             <div class="mini-stats">
@@ -1367,7 +1367,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Uang masuk (bulan ini)
+                                        Uang masuk
                                     </span>
 
                                     <span class="mini-stat-value text-success">
@@ -1380,7 +1380,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Uang keluar (bulan ini, dari nota)
+                                        Uang keluar
                                     </span>
 
                                     <span class="mini-stat-value text-danger">
@@ -1425,7 +1425,7 @@ $rgba = function ($hex, $opacity) {
 
                             <h3 class="card-body-title">
                                 <x-heroicon-o-clock class="section-icon" />
-                                Pending Approvals
+                                Menunggu persetujuan
                             </h3>
 
                             <div class="mini-stats">
@@ -1433,7 +1433,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Expenses
+                                        Expense
                                     </span>
 
                                     <span class="mini-stat-value">
@@ -1452,7 +1452,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Advances
+                                        Advance
                                     </span>
 
                                     <span class="mini-stat-value">
@@ -1490,7 +1490,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Total Leads
+                                        Leads
                                     </span>
 
                                     <span class="mini-stat-value">
@@ -1503,7 +1503,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Converted
+                                        Jadi deal
                                     </span>
 
                                     <span class="mini-stat-value text-success">
@@ -1522,7 +1522,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Active Deals
+                                        Deal berjalan
                                     </span>
 
                                     <span class="mini-stat-value">
@@ -1552,7 +1552,7 @@ $rgba = function ($hex, $opacity) {
 
                             <h3 class="card-body-title">
                                 <x-heroicon-o-building-library class="section-icon" />
-                                Payment Accounts
+                                Rekening
                             </h3>
 
                             <div class="account-list">
@@ -1593,7 +1593,7 @@ $rgba = function ($hex, $opacity) {
 
                                     <div class="empty-state">
                                         <div class="empty-state-text">
-                                            No active accounts
+                                            Belum ada rekening aktif
                                         </div>
                                     </div>
 
@@ -1614,11 +1614,11 @@ $rgba = function ($hex, $opacity) {
 
                             <h3>
                                 <x-heroicon-o-credit-card class="stat-icon" />
-                                Recent Advances
+                                Advance terbaru
                             </h3>
 
                             <span class="badge-count">
-                                {{ $data['advances']['recent']->count() }} items
+                                {{ $data['advances']['recent']->count() }}
                             </span>
 
                         </div>
@@ -1633,9 +1633,9 @@ $rgba = function ($hex, $opacity) {
 
                                         <tr>
 
-                                            <th>Date</th>
-                                            <th>User</th>
-                                            <th>Amount</th>
+                                            <th>Tanggal</th>
+                                            <th>Nama</th>
+                                            <th>Nominal</th>
                                             <th>Status</th>
 
                                         </tr>
@@ -1672,13 +1672,13 @@ $rgba = function ($hex, $opacity) {
 
                                                         @case('Disetujui')
                                                             <span class="badge badge-info">
-                                                                Approved
+                                                                Disetujui
                                                             </span>
                                                             @break
 
                                                         @case('Selesai')
                                                             <span class="badge badge-success">
-                                                                Done
+                                                                Selesai
                                                             </span>
                                                             @break
 
@@ -1702,7 +1702,7 @@ $rgba = function ($hex, $opacity) {
                                                     <div class="empty-state">
 
                                                         <div class="empty-state-text">
-                                                            No advances found
+                                                            Belum ada advance di periode ini
                                                         </div>
 
                                                     </div>
