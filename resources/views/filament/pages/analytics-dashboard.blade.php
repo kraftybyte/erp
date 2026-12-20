@@ -1293,7 +1293,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-credit-card class="stat-icon" />
-                            Total Expenses
+                            Nota expense
                         </span>
 
                         <span class="stat-mini-value text-danger">
@@ -1311,7 +1311,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-credit-card class="stat-icon" />
-                            Total Advances
+                            Nota advance
                         </span>
 
                         <span class="stat-mini-value text-warning">
@@ -1367,7 +1367,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Inflow (bulan ini)
+                                        Uang masuk (bulan ini)
                                     </span>
 
                                     <span class="mini-stat-value text-success">
@@ -1380,7 +1380,7 @@ $rgba = function ($hex, $opacity) {
                                 <div class="mini-stat">
 
                                     <span class="mini-stat-label">
-                                        Outflow (bulan ini)
+                                        Uang keluar (bulan ini, dari nota)
                                     </span>
 
                                     <span class="mini-stat-value text-danger">
@@ -1399,13 +1399,13 @@ $rgba = function ($hex, $opacity) {
                                         class="mini-stat-label"
                                         style="font-weight:600;"
                                     >
-                                        Net
+                                        Selisih
                                     </span>
 
                                     <span
                                         class="mini-stat-value {{ ($data['balance']['monthly_in'] - $data['balance']['monthly_out']) >= 0 ? 'text-success' : 'text-danger' }}"
                                     >
-                                        Rp {{ number_format(($data['balance']['monthly_in'] - $data['balance']['monthly_out']), 0, ',', '.') }}
+                                        {{ \App\Helpers\Money::signed($data['balance']['monthly_in'] - $data['balance']['monthly_out']) }}
                                     </span>
 
                                 </div>

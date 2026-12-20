@@ -60,7 +60,6 @@ class AnalyticsDashboardTest extends TestCase
         $page->dateRange = 'custom';
         $page->dateFrom  = '2020-01-01';
         $page->dateTo    = '2020-01-31';
-        $before          = $page->getSpendingReport();
 
         $this->expense($budi, 'Transport', 300_000, 'Dibayarkan', '2020-01-05');
         $this->expense($budi, 'Konsumsi', 200_000, 'Pending', '2020-01-06');
@@ -80,19 +79,27 @@ class AnalyticsDashboardTest extends TestCase
         $old = app(RealisasiService::class)->createBatch($advance->fresh(), ['uploaded_by' => $sari->id], [['name' => 'Kabel', 'quantity' => 1, 'price' => 100_000]]);
         \App\Models\Realisasi::whereKey($old->id)->update(['created_at' => '2020-01-20 10:00:00']);
 
+        // Uang masuk menurut tanggal bayar; sisa advance yang dikembalikan bukan pemasukan.
+        $account = \App\Models\PaymentAccount::create(['name' => 'Rekening Tes ' . Str::random(4), 'bank_name' => 'BCA', 'account_number' => '1', 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
+        foreach ([['invoice', 2_000_000], [null, 500_000], ['advance_return', 100_000]] as [$type, $amount]) {
+            \App\Models\Transaction::create(['payment_account_id' => $account->id, 'type' => 'in', 'amount' => $amount, 'reference_type' => $type, 'transaction_date' => '2020-01-15', 'description' => 'Tes']);
+        }
+
         $report = $page->getSpendingReport();
 
         $this->assertSame('Januari 2020', $report['period']);
-        $this->assertEquals(1_200_000, $report['cards'][0]['value'], 'Expense 300 rb + 200 rb, bon advance 600 rb + 100 rb; yang ditolak tidak ikut.');
-        $this->assertSame(['percent' => 100, 'label' => 'Desember 2019'], $report['cards'][0]['change']);
-        $this->assertEquals(200_000, $report['cards'][1]['value'] - $before['cards'][1]['value'], 'Menunggu persetujuan: keadaan saat ini.');
-        $this->assertEquals(100_000, $report['cards'][3]['value'] - $before['cards'][3]['value'], 'Dicairkan 1 jt, dilaporkan 900 rb.');
+        $this->assertSame(['Uang masuk', 'Uang keluar', 'Selisih'], array_column($report['cards'], 'label'));
+        $this->assertEquals(2_500_000, $report['cards'][0]['value'], 'Pembayaran klien 2 jt + setoran 500 rb; sisa advance tidak.');
+        $this->assertSame('Pembayaran klien Rp 2 jt · lainnya Rp 500 rb', $report['cards'][0]['note']);
+        $this->assertEquals(1_200_000, $report['cards'][1]['value'], 'Nota expense 300 rb + 200 rb (pending ikut), nota advance 600 rb + 100 rb; yang ditolak tidak ikut.');
+        $this->assertSame(['percent' => 100, 'label' => 'Desember 2019'], $report['cards'][1]['change']);
+        $this->assertEquals(1_300_000, $report['cards'][2]['value']);
 
         $this->assertSame([
-            'Rp 1,2 jt keluar: expense Rp 500 rb, advance Rp 700 rb. Naik 100% dari Desember 2019 (Rp 600 rb).',
+            'Uang masuk Rp 2,5 jt, uang keluar Rp 1,2 jt: lebih Rp 1,3 jt.',
+            'Uang keluar menurut nota: expense Rp 500 rb, advance Rp 700 rb. Naik 100% dari Desember 2019 (Rp 600 rb).',
             'Paling banyak untuk Produksi: Rp 700 rb (58%).',
         ], $report['summary']);
-        $this->assertSame('Pengeluaran', $report['cards'][0]['label']);
 
         $this->assertSame([
             ['label' => 'Produksi', 'amount' => 700_000.0, 'share' => 58],
@@ -102,7 +109,8 @@ class AnalyticsDashboardTest extends TestCase
         $this->assertSame(['Tes Sari', 'Tes Budi'], $report['people']->pluck('label')->all());
         $this->assertSame(['Sewa kamera', 'Kabel'], $report['items']->pluck('label')->all());
         $this->assertSame(['Agt 2019', 'Sep 2019', 'Okt 2019', 'Nov 2019', 'Des 2019', 'Jan 2020'], $report['trend']->pluck('label')->all());
-        $this->assertEquals([0, 600_000, 1_200_000], $report['trend']->slice(3)->pluck('total')->all(), 'November (tanggal pengajuan advance) kosong.');
+        $this->assertEquals([0, 600_000, 1_200_000], $report['trend']->slice(3)->pluck('total')->all(), 'November (advance diajukan dan dicairkan) kosong: keluar menurut nota.');
+        $this->assertEquals(2_500_000, $report['trend']->last()['in']);
 
         // Setahun penuh: tren Januari–Desember.
         $page->dateTo = '2020-12-31';
