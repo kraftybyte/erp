@@ -2054,7 +2054,12 @@ $rgba = function ($hex, $opacity) {
         ====================================================== --}}
 
         @if($activeTab === 'expenses')
-            @include('filament.pages.partials.spending-report', ['report' => $this->getSpendingReport()])
+            @php $advanceReport = $this->getAdvanceReport(); @endphp
+            @include('filament.pages.partials.spending-report', [
+                'advanceReport'  => $advanceReport,
+                'advanceOptions' => $this->getAdvanceOptions(),
+                'report'         => $advanceReport ? null : $this->getSpendingReport(),
+            ])
         @endif
 
 
