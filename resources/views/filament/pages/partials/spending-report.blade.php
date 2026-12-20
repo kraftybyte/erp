@@ -1,4 +1,4 @@
-{{-- Laporan Advance & Expense untuk orang awam. $report = AnalyticsDashboard::getSpendingReport(). --}}
+{{-- Uang masuk & keluar (keluar dari nota advance & expense). $report = AnalyticsDashboard::getSpendingReport(). --}}
 @php
     $short = fn ($amount) => \App\Helpers\Money::short($amount);
     $canExpense = \App\Filament\Resources\ExpenseResource::canViewAny();
@@ -18,6 +18,8 @@
     .analytics-page .sr-kpi-label { font-size: .8rem; font-weight: 600; color: var(--an-soft); }
     .analytics-page .sr-kpi-value { font-size: clamp(1.1rem, 1.6vw, 1.4rem); font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--an-strong); }
     .analytics-page .sr-kpi-note { font-size: .75rem; line-height: 1.4; color: var(--an-muted); }
+    .analytics-page .sr-tone-success { color: rgb(var(--success-600)); }
+    .dark .analytics-page .sr-tone-success { color: rgb(var(--success-400)); }
     .analytics-page .sr-tone-warning { color: rgb(var(--warning-600)); }
     .analytics-page .sr-tone-info { color: rgb(var(--info-600)); }
     .analytics-page .sr-tone-danger { color: rgb(var(--danger-600)); }
@@ -36,6 +38,7 @@
     .analytics-page .sr-bar > span { display: block; height: 100%; background: rgb(var(--primary-500)); }
     .analytics-page .sr-bar > .sr-advance { background: rgb(var(--info-500)); }
     .analytics-page .sr-bar > .sr-over { background: rgb(var(--danger-500)); }
+    .analytics-page .sr-bar > .sr-in, .analytics-page .sr-legend i.sr-in { background: rgb(var(--success-500)); }
     .analytics-page .sr-legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: 0 0 1rem; font-size: .75rem; color: var(--an-muted); }
     .analytics-page .sr-legend i { display: inline-block; width: .6rem; height: .6rem; margin-right: .35rem; border-radius: 2px; vertical-align: -1px; background: rgb(var(--primary-500)); }
     .analytics-page .sr-legend i.sr-advance { background: rgb(var(--info-500)); }
@@ -73,7 +76,7 @@
             <div class="card stat-mini">
                 <div class="sr-kpi">
                     <span class="sr-kpi-label">{{ $card['label'] }}</span>
-                    <span class="sr-kpi-value sr-tone-{{ $card['tone'] }}">{{ \App\Helpers\Money::rupiah($card['value']) }}</span>
+                    <span class="sr-kpi-value sr-tone-{{ $card['tone'] }}">{{ empty($card['signed']) ? \App\Helpers\Money::rupiah($card['value']) : \App\Helpers\Money::signed($card['value']) }}</span>
                     <span class="sr-kpi-note">{{ $card['note'] }}</span>
                     @if(! empty($card['change']))
                         <span class="sr-kpi-note">
@@ -89,15 +92,21 @@
     <div class="grid-2">
         {{-- Tren --}}
         <div class="card">
-            <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Pengeluaran per bulan</h3></div>
+            <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Uang masuk & keluar per bulan</h3></div>
             <div class="card-body">
-                <div class="sr-legend"><span><i></i>Expense</span><span><i class="sr-advance"></i>Advance</span></div>
+                <div class="sr-legend"><span><i class="sr-in"></i>Masuk</span><span><i></i>Keluar: expense</span><span><i class="sr-advance"></i>Keluar: advance</span></div>
                 <ul class="sr-bars">
                     @foreach($report['trend'] as $month)
                         <li class="sr-row">
                             <span class="sr-row-label">{{ $month['label'] }}</span>
-                            <span class="sr-row-value">{{ $month['total'] > 0 ? $short($month['total']) : '–' }}</span>
-                            <span class="sr-bar" role="img" aria-label="Expense {{ $short($month['expense']) }}, advance {{ $short($month['advance']) }}">
+                            <span class="sr-row-value">
+                                {{ $month['in'] > 0 ? $short($month['in']) : '–' }} <small>masuk</small>
+                                · {{ $month['total'] > 0 ? $short($month['total']) : '–' }} <small>keluar</small>
+                            </span>
+                            <span class="sr-bar" role="img" aria-label="Masuk {{ $short($month['in']) }}">
+                                <span class="sr-in" style="width: {{ round($month['in'] / $report['trend_max'] * 100, 1) }}%"></span>
+                            </span>
+                            <span class="sr-bar" role="img" aria-label="Keluar: expense {{ $short($month['expense']) }}, advance {{ $short($month['advance']) }}">
                                 <span style="width: {{ round($month['expense'] / $report['trend_max'] * 100, 1) }}%"></span>
                                 <span class="sr-advance" style="width: {{ round($month['advance'] / $report['trend_max'] * 100, 1) }}%"></span>
                             </span>
