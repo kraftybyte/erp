@@ -47,9 +47,31 @@
     .analytics-page .sr-open a:hover .sr-row-label { text-decoration: underline; }
     .analytics-page .sr-over-text { color: rgb(var(--danger-600)); }
     .dark .analytics-page .sr-over-text { color: rgb(var(--danger-400)); }
+    .analytics-page .sr-picker { display: flex; flex-direction: column; gap: .4rem; max-width: 40rem; }
+    .analytics-page .sr-link { color: rgb(var(--primary-600)); font-size: .85rem; font-weight: 600; }
+    .dark .analytics-page .sr-link { color: rgb(var(--primary-400)); }
+    .analytics-page .sr-cell-sub { display: block; font-size: .75rem; color: var(--an-muted); }
 </style>
 
 <div class="sr-stack">
+    {{-- Pilih satu advance; kosong = laporan semua advance & expense --}}
+    <div class="card">
+        <div class="card-body sr-picker">
+            <label for="sr-advance-pick" class="sr-kpi-label">Lihat satu advance</label>
+            <x-filament::input.wrapper>
+                <x-filament::input.select id="sr-advance-pick" wire:model.live="advanceId">
+                    <option value="">Semua advance & expense</option>
+                    @foreach($advanceOptions as $id => $label)
+                        <option value="{{ $id }}">{{ $label }}</option>
+                    @endforeach
+                </x-filament::input.select>
+            </x-filament::input.wrapper>
+        </div>
+    </div>
+
+    @if($advanceReport)
+        @include('filament.pages.partials.advance-report')
+    @else
     {{-- Ringkasan dalam kalimat --}}
     <div class="card">
         <div class="card-header">
@@ -209,4 +231,5 @@
             </div>
         </div>
     </div>
+    @endif
 </div>

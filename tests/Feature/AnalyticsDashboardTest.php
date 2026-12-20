@@ -133,6 +133,56 @@ class AnalyticsDashboardTest extends TestCase
             ->assertDontSee('Advance Analysis');
     }
 
+    public function test_laporan_satu_advance_dengan_daftar_struk(): void
+    {
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $admin = $this->employee('Admin');
+        $admin->assignRole('super_admin');
+        $this->actingAs($admin);
+        $sari = $this->employee('Sari');
+
+        $advance = Advance::create([
+            'user_id' => $sari->id, 'submission_date' => '2019-11-20', 'category' => 'Produksi', 'keterangan_advance' => 'Shooting',
+            'amount' => 1_000_000, 'paid' => 1_000_000, 'status' => Advance::STATUS_DIBAYARKAN, 'paid_at' => '2019-11-21',
+        ]);
+        app(RealisasiService::class)->createBatch($advance, ['uploaded_by' => $sari->id], [
+            ['name' => 'Sewa kamera', 'quantity' => 1, 'price' => 600_000, 'receipt_date' => '2020-01-12'],
+            ['name' => 'Lighting', 'quantity' => 2, 'price' => 100_000, 'receipt_date' => '2019-12-28'],
+        ]);
+        $old = app(RealisasiService::class)->createBatch($advance->fresh(), ['uploaded_by' => $sari->id], [['name' => 'Kabel', 'quantity' => 1, 'price' => 100_000]]);
+        \App\Models\Realisasi::whereKey($old->id)->update(['created_at' => '2020-01-20 10:00:00']);
+        $account = \App\Models\PaymentAccount::create(['name' => 'Rekening Tes ' . Str::random(4), 'bank_name' => 'BCA', 'account_number' => '1', 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
+        \App\Models\Transaction::create(['payment_account_id' => $account->id, 'type' => 'in', 'amount' => 50_000, 'reference_type' => 'advance_return', 'reference_id' => $advance->id, 'transaction_date' => '2020-01-25', 'description' => 'Tes']);
+        $rejected = Advance::create(['user_id' => $sari->id, 'submission_date' => '2019-11-20', 'category' => 'Produksi', 'amount' => 5_000, 'paid' => 0, 'status' => Advance::STATUS_DITOLAK]);
+
+        $page = app(AnalyticsDashboard::class);
+        $this->assertArrayHasKey($advance->id, $page->getAdvanceOptions());
+        $this->assertArrayNotHasKey($rejected->id, $page->getAdvanceOptions());
+        $this->assertNull($page->getAdvanceReport(), 'Tanpa pilihan: laporan semua advance & expense.');
+
+        $page->advanceId = (string) $advance->id;
+        $report = $page->getAdvanceReport();
+
+        $this->assertSame(['Lighting', 'Sewa kamera', 'Kabel'], $report['items']->pluck('name')->all(), 'Urut tanggal struk; tanpa tanggal memakai tanggal batch.');
+        $this->assertSame([true, true, false], $report['items']->pluck('dated')->all());
+        $this->assertSame('2020-01-20', $report['items'][2]['date']);
+        $this->assertSame(1, $report['undated']);
+        $this->assertSame('28 Des 2019 – 12 Jan 2020', $report['range']);
+        $this->assertSame(['Diajukan', 'Nota masuk', 'Sisa', 'Dibayar ke pengaju'], array_column($report['cards'], 'label'));
+        $this->assertEquals([1_000_000, 900_000, 50_000, 1_000_000], array_column($report['cards'], 'value'), 'Sisa = diajukan − nota − dikembalikan.');
+        $this->assertSame('3 struk di 2 batch', $report['cards'][1]['note']);
+
+        Livewire::withQueryParams(['activeTab' => 'expenses', 'advance' => (string) $advance->id])
+            ->test(AnalyticsDashboard::class)
+            ->assertSee('Advance #' . $advance->id)
+            ->assertSee('Sewa kamera')
+            ->assertSee('Total nota')
+            ->assertDontSee('Dipakai untuk apa')
+            ->set('advanceId', '')
+            ->assertSee('Dipakai untuk apa')
+            ->assertDontSee('Total nota');
+    }
+
     public function test_nominal_ringkas(): void
     {
         $this->assertSame(['Rp 950', 'Rp 950 rb', 'Rp 1 jt', 'Rp 12,4 jt', 'Rp 1,3 M'], array_map([Money::class, 'short'], [950, 950_000, 999_500, 12_400_000, 1_250_000_000]));

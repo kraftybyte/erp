@@ -51,6 +51,10 @@ class AnalyticsDashboard extends Page
     #[Url]
     public ?string $activeTab = 'overview';
 
+    /** Advance yang dipilih di tab Advance & Expense; kosong = semua. */
+    #[Url(as: 'advance')]
+    public ?string $advanceId = null;
+
     // Date Filter
     public ?string $dateFrom = null;
     public ?string $dateTo = null;
@@ -425,6 +429,77 @@ class AnalyticsDashboard extends Page
             });
 
         return $expenses->concat($realisasi)->values();
+    }
+
+    /**
+     * Pilihan laporan per advance, terbaru dulu. Yang ditolak tidak ikut.
+     *
+     * @return array<int, string>
+     */
+    public function getAdvanceOptions(): array
+    {
+        return Advance::with('user', 'project.deal')
+            ->where('status', '!=', Advance::STATUS_DITOLAK)
+            ->latest('submission_date')
+            ->latest('id')
+            ->get()
+            ->mapWithKeys(fn (Advance $advance) => [$advance->id => implode(' · ', [
+                '#' . $advance->id,
+                $advance->user?->fullName ?? 'Tanpa nama',
+                \App\Helpers\ClientLabel::project($advance->project),
+                Money::short($advance->amount),
+                $advance->submission_date?->format('d/m/Y') ?? '-',
+            ])])
+            ->all();
+    }
+
+    /**
+     * Satu advance: ringkasan dan semua struk realisasinya, tidak dibatasi
+     * periode. Struk lama tanpa tanggal memakai tanggal batch-nya diunggah.
+     *
+     * @return array{advance: Advance, cards: array, items: \Illuminate\Support\Collection, undated: int, range: ?string}|null
+     */
+    public function getAdvanceReport(): ?array
+    {
+        $advance = $this->advanceId
+            ? Advance::with('user', 'project.deal', 'realizasis.items.files')->find((int) $this->advanceId)
+            : null;
+
+        if (! $advance) {
+            return null;
+        }
+
+        $items = $advance->realizasis->flatMap(fn ($batch) => $batch->items->map(fn (RealisasiItem $item) => [
+            'date'        => ($item->receipt_date ?? $batch->created_at)?->toDateString(),
+            'dated'       => $item->receipt_date !== null,
+            'name'        => (string) $item->name,
+            'description' => (string) $item->description,
+            'qty'         => (float) $item->quantity,
+            'price'       => (float) $item->price,
+            'amount'      => (float) $item->subtotal,
+            'batch'       => $batch->batch_number,
+            'files'       => $item->files->map(fn ($file) => ['url' => $file->getUrl(), 'name' => $file->original_name ?: basename($file->filepath)])->all(),
+        ]))->sortBy([['date', 'asc'], ['batch', 'asc']])->values();
+
+        $receipts = (float) $items->sum('amount');
+        $returned = (float) Transaction::where('reference_type', 'advance_return')->where('reference_id', $advance->id)->sum('amount');
+        $rest     = (float) $advance->amount - $receipts - $returned;
+        $dated    = $items->where('dated', true)->pluck('date');
+
+        return [
+            'advance' => $advance,
+            'cards'   => [
+                ['label' => 'Diajukan', 'value' => (float) $advance->amount, 'tone' => 'strong', 'note' => $advance->submission_date?->locale('id')->translatedFormat('j M Y') ?? '-'],
+                ['label' => 'Nota masuk', 'value' => $receipts, 'tone' => 'danger', 'note' => $items->count() . ' struk di ' . $advance->realizasis->count() . ' batch'],
+                $rest >= 0
+                    ? ['label' => 'Sisa', 'value' => $rest, 'tone' => 'info', 'note' => 'Diajukan − nota' . ($returned > 0 ? ' − dikembalikan ' . Money::short($returned) : '')]
+                    : ['label' => 'Lebih dari pengajuan', 'value' => -$rest, 'tone' => 'warning', 'note' => 'Nota melebihi yang diajukan'],
+                ['label' => 'Dibayar ke pengaju', 'value' => (float) $advance->paid, 'tone' => 'strong', 'note' => $advance->getStatusLabel()],
+            ],
+            'items'   => $items,
+            'undated' => $items->where('dated', false)->count(),
+            'range'   => $dated->isEmpty() ? null : Carbon::parse($dated->min())->locale('id')->translatedFormat('j M Y') . ' – ' . Carbon::parse($dated->max())->locale('id')->translatedFormat('j M Y'),
+        ];
     }
 
     /**
