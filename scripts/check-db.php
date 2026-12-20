@@ -266,7 +266,30 @@ try {
             ->filter(fn ($row) => abs((float) $row->paid - (float) ($cash[$row->id] ?? 0)) > 1);
         echo "   " . ucfirst($type) . ': kolom dibayar ≠ uang keluar rekening: ' . ($drift->isEmpty() ? 'tidak ada' : $drift->count() . ' · selisih ' . $rupiah($drift->sum(fn ($row) => (float) $row->paid - (float) ($cash[$row->id] ?? 0)))
             . ' (ID ' . $drift->pluck('id')->take(15)->implode(', ') . ')') . "\n";
+
+        // Rincian advance yang selisih: nominal, kolom dibayar, dan tiap transaksi keluarnya.
+        if ($type === 'advance') {
+            foreach ($drift->take(10) as $row) {
+                $advance = Advance::find($row->id, ['id', 'amount', 'paid', 'status', 'pay_parallel', 'submission_date']);
+                $txs     = DB::table('transactions')->where('type', 'out')->where('reference_type', 'advance')->where('reference_id', $row->id)->orderBy('transaction_date')
+                    ->get(['id', 'transaction_date', 'amount', 'created_at'])
+                    ->map(fn ($t) => "#{$t->id} " . substr((string) $t->transaction_date, 0, 10) . ' ' . $rupiah($t->amount) . ' (dicatat ' . substr((string) $t->created_at, 0, 16) . ')');
+                echo "      ID {$advance->id} [{$advance->status}" . ($advance->pay_parallel ? ', paralel' : '') . '] diajukan ' . $advance->submission_date?->format('Y-m-d') . ' nominal ' . $rupiah($advance->amount)
+                    . ' · kolom dibayar ' . $rupiah($advance->paid) . ' · transaksi: ' . ($txs->isEmpty() ? '-' : $txs->implode('; ')) . "\n";
+            }
+        }
     }
+
+    // Advance sepanjang waktu: dicairkan = direalisasi + dikembalikan + belum dilaporkan − kelebihan.
+    $finance = app(\App\Services\FinanceOverview::class);
+    $adv     = $finance->advances();
+    $open    = $finance->openAdvances();
+    $cashOut = DB::table('transactions')->where('type', 'out')->where('reference_type', 'advance')->sum('amount');
+    $done    = $open->filter(fn (array $row) => $row['disbursed'] > 0 && $row['outstanding'] <= 1);
+    echo '   Advance sepanjang waktu: dicairkan ' . $rupiah($adv['disbursed']['amount']) . ' · uang keluar rekening ' . $rupiah($cashOut) . ' · direalisasi ' . $rupiah($adv['realized'])
+        . ' · dikembalikan ' . $rupiah($adv['returned']) . ' · belum dilaporkan ' . $rupiah($adv['outstanding']['amount']) . " ({$adv['outstanding']['count']} advance)"
+        . ' · kelebihan ' . $rupiah($adv['overrun']['amount']) . " ({$adv['overrun']['count']} advance)\n";
+    echo '   Advance belum Selesai padahal sudah habis dilaporkan: ' . ($done->isEmpty() ? 'tidak ada' : $done->count() . ' (ID ' . $done->pluck('advance.id')->take(20)->implode(', ') . ')') . "\n";
 
     $orphanItems = DB::table('realisasi_items as i')->join('realisasi_batches as b', 'b.id', '=', 'i.realisasi_id')->join('advances as a', 'a.id', '=', 'b.advance_id')
         ->whereNull('i.deleted_at')->whereNull('b.deleted_at')->whereNull('a.deleted_at')->whereIn('a.status', [Advance::STATUS_PENDING, Advance::STATUS_DISETUJUI, Advance::STATUS_DITOLAK])
