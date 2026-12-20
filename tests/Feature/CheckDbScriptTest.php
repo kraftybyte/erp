@@ -36,6 +36,7 @@ class CheckDbScriptTest extends TestCase
             '== Analytics: advance & expense dicocokkan',
             'Tab Advance & Expense (tgl bon):',
             'Advance: kolom dibayar ≠ uang keluar rekening:',
+            'Advance sepanjang waktu: dicairkan',
             '== Asisten keuangan (/analisa, tanpa AI)',
             'Status: ',
         ] as $expected) {
