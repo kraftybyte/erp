@@ -33,6 +33,9 @@ class CheckDbScriptTest extends TestCase
             '== DP dan pelunasan',
             'DP lunas, invoice pelunasan belum dibuat:',
             'Total pelunasan berbeda dari total invoice DP-nya',
+            '== Analytics: advance & expense dicocokkan',
+            'Tab Advance & Expense (tgl bon):',
+            'Advance: kolom dibayar ≠ uang keluar rekening:',
             '== Asisten keuangan (/analisa, tanpa AI)',
             'Status: ',
         ] as $expected) {
