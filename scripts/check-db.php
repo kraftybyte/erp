@@ -247,6 +247,30 @@ try {
             . ' · lainnya ' . $rupiah($out->except(['expense', 'advance'])->sum()) . ' · advance dikembalikan ' . $rupiah($returned) . "\n";
     }
 
+    // Uang masuk vs keluar per bulan tahun ini. Masuk = transaksi masuk rekening
+    // menurut tanggal bayar (per jenis); keluar = expense menurut tanggal struk
+    // (semua status kecuali ditolak) + item realisasi advance menurut tanggal struk.
+    $year  = now()->year;
+    $in    = DB::table('transactions')->where('type', 'in')->whereYear('transaction_date', $year)
+        ->selectRaw("DATE_FORMAT(transaction_date, '%m') AS bulan, COALESCE(reference_type, '-') AS jenis, SUM(amount) AS total")->groupBy('bulan', 'jenis')->get();
+    $exp   = DB::table('expenses')->whereNull('deleted_at')->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'Ditolak'))->whereYear('submission_date', $year)
+        ->selectRaw("DATE_FORMAT(submission_date, '%m') AS bulan, SUM(amount) AS total")->groupBy('bulan')->pluck('total', 'bulan');
+    $adv   = DB::table('realisasi_items as i')->join('realisasi_batches as b', 'b.id', '=', 'i.realisasi_id')->join('advances as a', 'a.id', '=', 'b.advance_id')
+        ->whereNull('i.deleted_at')->whereNull('b.deleted_at')->whereNull('a.deleted_at')->where('a.status', '!=', Advance::STATUS_DITOLAK)
+        ->whereRaw('YEAR(COALESCE(i.receipt_date, b.created_at)) = ?', [$year])
+        ->selectRaw("DATE_FORMAT(COALESCE(i.receipt_date, b.created_at), '%m') AS bulan, SUM(i.subtotal) AS total")->groupBy('bulan')->pluck('total', 'bulan');
+    echo "-- Uang masuk vs keluar {$year} (masuk: tanggal bayar · keluar: tanggal struk, termasuk pending)\n";
+    foreach (range(1, now()->month) as $m) {
+        $key     = sprintf('%02d', $m);
+        $month   = $in->where('bulan', $key);
+        $invoice = (float) $month->where('jenis', 'invoice')->sum('total');
+        $others  = $month->where('jenis', '!=', 'invoice')->map(fn ($r) => "{$r->jenis} " . $rupiah($r->total))->implode(', ');
+        $out     = (float) ($exp[$key] ?? 0) + (float) ($adv[$key] ?? 0);
+        echo "   {$year}-{$key}  masuk invoice " . $rupiah($invoice) . ($others ? " (+ lain: {$others})" : '')
+            . ' · keluar ' . $rupiah($out) . ' (expense ' . $rupiah($exp[$key] ?? 0) . ', advance ' . $rupiah($adv[$key] ?? 0) . ')'
+            . ' · selisih ' . $rupiah($invoice - $out) . "\n";
+    }
+
     // Kualitas data, sepanjang waktu.
     $expenseItems = DB::table('item_expenses')->selectRaw('expense_id, SUM(quantity * price) AS total')->groupBy('expense_id')->pluck('total', 'expense_id');
     $allExpenses  = \App\Models\Expense::get(['id', 'status', 'amount', 'paid', 'submission_date', 'created_at']);
