@@ -204,6 +204,83 @@ if ($waiting->isNotEmpty()) {
     }
 }
 
+// =====================================================================
+// Analytics: angka advance & expense dicocokkan dengan daftar Expense,
+// daftar Advance, dan uang keluar rekening. Overview menghitung menurut
+// tanggal pengajuan (semua status); tab Advance & Expense menurut tanggal
+// bon (tanpa yang ditolak, advance = item realisasi).
+// =====================================================================
+$section('Analytics: advance & expense dicocokkan');
+try {
+    $dashboard = new \App\Filament\Pages\AnalyticsDashboard();
+    $sumBy     = fn ($rows, string $key) => $rows->groupBy($key)->map(fn ($group) => $group->count() . ' dok ' . $rupiah($group->sum('amount')))->map(fn ($text, $status) => ($status ?: '(kosong)') . " {$text}")->implode(' · ');
+
+    foreach (['this_month' => 'Bulan ini', 'last_month' => 'Bulan lalu', 'this_year' => 'Tahun ini'] as $range => $title) {
+        $dashboard->setDateRange($range);
+        [$from, $to] = [$dashboard->dateFrom, $dashboard->dateTo];
+        $overview    = $dashboard->getOverviewData();
+        $report      = $dashboard->getSpendingReport();
+        $spent       = $report['cards'][0];
+
+        $expenses = \App\Models\Expense::whereDate('submission_date', '>=', $from)->whereDate('submission_date', '<=', $to)->get(['id', 'status', 'amount', 'paid']);
+        $advances = Advance::whereDate('submission_date', '>=', $from)->whereDate('submission_date', '<=', $to)->get(['id', 'status', 'amount', 'paid']);
+        $items    = DB::table('realisasi_items as i')->join('realisasi_batches as b', 'b.id', '=', 'i.realisasi_id')->join('advances as a', 'a.id', '=', 'b.advance_id')
+            ->whereNull('i.deleted_at')->whereNull('b.deleted_at')->whereNull('a.deleted_at')->where('a.status', '!=', Advance::STATUS_DITOLAK)
+            ->whereRaw('DATE(COALESCE(i.receipt_date, b.created_at)) BETWEEN ? AND ?', [$from, $to])
+            ->selectRaw('i.subtotal, i.receipt_date IS NULL AS tanpa_bon, DATE(a.submission_date) < ? AS advance_lama', [$from])->get();
+        $out      = DB::table('transactions')->where('type', 'out')->whereDate('transaction_date', '>=', $from)->whereDate('transaction_date', '<=', $to)
+            ->selectRaw('reference_type, SUM(amount) AS total')->groupBy('reference_type')->pluck('total', 'reference_type');
+        $returned = DB::table('transactions')->where('reference_type', 'advance_return')->whereDate('transaction_date', '>=', $from)->whereDate('transaction_date', '<=', $to)->sum('amount');
+
+        $notRejected = $expenses->where('status', '!=', 'Ditolak');
+        echo "-- {$title} ({$from} s/d {$to})\n"
+            . '   Overview (tgl pengajuan, semua status): expense ' . $rupiah($overview['expenses']['period']) . ' · advance ' . $rupiah($overview['advances']['period']) . "\n"
+            . '   Tab Advance & Expense (tgl bon): ' . $rupiah($spent['value']) . ' = ' . $spent['note'] . "\n"
+            . "   Daftar Expense (filter tanggal): {$expenses->count()} dok " . $rupiah($expenses->sum('amount')) . ' · tanpa ditolak ' . $rupiah($notRejected->sum('amount')) . "\n"
+            . '      ' . ($expenses->isEmpty() ? '-' : $sumBy($expenses, 'status')) . "\n"
+            . "   Daftar Advance (tgl pengajuan): {$advances->count()} dok " . $rupiah($advances->sum('amount')) . "\n"
+            . '      ' . ($advances->isEmpty() ? '-' : $sumBy($advances, 'status')) . "\n"
+            . '   Item realisasi bertanggal bon di periode: ' . $items->count() . ' item ' . $rupiah($items->sum('subtotal'))
+            . ' · dari advance yang diajukan sebelum periode ' . $rupiah($items->where('advance_lama', 1)->sum('subtotal'))
+            . ' · tanpa tanggal bon (pakai tgl batch) ' . $rupiah($items->where('tanpa_bon', 1)->sum('subtotal')) . "\n"
+            . '   Uang keluar rekening: expense ' . $rupiah($out['expense'] ?? 0) . ' · advance ' . $rupiah($out['advance'] ?? 0)
+            . ' · lainnya ' . $rupiah($out->except(['expense', 'advance'])->sum()) . ' · advance dikembalikan ' . $rupiah($returned) . "\n";
+    }
+
+    // Kualitas data, sepanjang waktu.
+    $expenseItems = DB::table('item_expenses')->selectRaw('expense_id, SUM(quantity * price) AS total')->groupBy('expense_id')->pluck('total', 'expense_id');
+    $allExpenses  = \App\Models\Expense::get(['id', 'status', 'amount', 'paid', 'submission_date', 'created_at']);
+    $itemDiff     = $allExpenses->filter(fn ($e) => isset($expenseItems[$e->id]) && abs((float) $expenseItems[$e->id] - (float) $e->amount) > 1);
+    echo "-- Kualitas data\n";
+    echo '   Expense: total item ≠ nominal: ' . ($itemDiff->isEmpty() ? 'tidak ada' : $itemDiff->count() . ' (ID ' . $itemDiff->pluck('id')->take(15)->implode(', ') . ')') . "\n";
+    $paidDiff = $allExpenses->filter(fn ($e) => in_array($e->status, ['Dibayarkan', 'Selesai'], true) && (float) $e->paid > 0 && abs((float) $e->paid - (float) $e->amount) > 1);
+    echo '   Expense lunas, dibayar ≠ nominal: ' . ($paidDiff->isEmpty() ? 'tidak ada' : $paidDiff->count() . ' (ID ' . $paidDiff->pluck('id')->take(15)->implode(', ') . ')') . "\n";
+    $future = $allExpenses->filter(fn ($e) => $e->submission_date && $e->submission_date->gt(today()));
+    echo '   Expense bertanggal bon di masa depan: ' . ($future->isEmpty() ? 'tidak ada' : 'ID ' . $future->pluck('id')->implode(', ')) . "\n";
+    $late = $allExpenses->filter(fn ($e) => $e->submission_date && $e->created_at && $e->submission_date->lt($e->created_at->copy()->subDays(60)));
+    echo '   Expense dicatat > 60 hari setelah tanggal bon: ' . ($late->isEmpty() ? 'tidak ada' : $late->count() . ' (ID ' . $late->pluck('id')->take(15)->implode(', ') . ')') . "\n";
+
+    foreach (['expense' => \App\Models\Expense::class, 'advance' => Advance::class] as $type => $model) {
+        $cash  = DB::table('transactions')->where('type', 'out')->where('reference_type', $type)->selectRaw('reference_id, SUM(amount) AS total')->groupBy('reference_id')->pluck('total', 'reference_id');
+        $drift = $model::where('paid', '>', 0)->get(['id', 'paid'])->concat($model::whereIn('id', $cash->keys())->where(fn ($q) => $q->whereNull('paid')->orWhere('paid', '<=', 0))->get(['id', 'paid']))
+            ->filter(fn ($row) => abs((float) $row->paid - (float) ($cash[$row->id] ?? 0)) > 1);
+        echo "   " . ucfirst($type) . ': kolom dibayar ≠ uang keluar rekening: ' . ($drift->isEmpty() ? 'tidak ada' : $drift->count() . ' · selisih ' . $rupiah($drift->sum(fn ($row) => (float) $row->paid - (float) ($cash[$row->id] ?? 0)))
+            . ' (ID ' . $drift->pluck('id')->take(15)->implode(', ') . ')') . "\n";
+    }
+
+    $orphanItems = DB::table('realisasi_items as i')->join('realisasi_batches as b', 'b.id', '=', 'i.realisasi_id')->join('advances as a', 'a.id', '=', 'b.advance_id')
+        ->whereNull('i.deleted_at')->whereNull('b.deleted_at')->whereNull('a.deleted_at')->whereIn('a.status', [Advance::STATUS_PENDING, Advance::STATUS_DISETUJUI, Advance::STATUS_DITOLAK])
+        ->selectRaw('a.status, COUNT(*) AS n, SUM(i.subtotal) AS total')->groupBy('a.status')->get();
+    echo '   Item realisasi pada advance Pending/Disetujui/Ditolak: ' . ($orphanItems->isEmpty() ? 'tidak ada' : $orphanItems->map(fn ($r) => "{$r->status} {$r->n} item " . $rupiah($r->total))->implode(' · ')) . "\n";
+    $odd = DB::table('realisasi_items as i')->join('realisasi_batches as b', 'b.id', '=', 'i.realisasi_id')->join('advances as a', 'a.id', '=', 'b.advance_id')
+        ->whereNull('i.deleted_at')->whereNull('b.deleted_at')->whereNull('a.deleted_at')->whereNotNull('i.receipt_date')
+        ->where(fn ($q) => $q->where('i.receipt_date', '>', today()->toDateString())->orWhereRaw('i.receipt_date < DATE_SUB(DATE(a.submission_date), INTERVAL 60 DAY)'))
+        ->pluck('b.advance_id')->unique();
+    echo '   Item realisasi bertanggal bon aneh (masa depan / > 60 hari sebelum advance diajukan): ' . ($odd->isEmpty() ? 'tidak ada' : 'advance ID ' . $odd->take(15)->implode(', ')) . "\n";
+} catch (\Throwable $e) {
+    echo 'Gagal dihitung: ' . $e->getMessage() . "\n";
+}
+
 $section('Pemakaian bot 7 hari terakhir (struk tercatat)');
 $rows = DB::table('telegram_receipts')
     ->where('created_at', '>=', now()->subDays(7)->startOfDay())
