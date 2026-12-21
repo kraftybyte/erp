@@ -7,6 +7,7 @@ use App\Models\Advance;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\PaymentAccount;
+use App\Models\UnprovenPayment;
 use App\Models\User;
 use App\Services\BankStatement\AiReconciler;
 use App\Services\BankStatement\BcaDescription;
@@ -313,6 +314,7 @@ class BankStatementFlow
     {
         $state['account_id'] = $account->id;
         $state['results']    = $this->matcher->match($state['rows'], $account);
+        UnprovenPayment::remember($account, $state['rows'], $state['results']);
         $state['picked']     = [];
         $state['skipped']    = [];
 

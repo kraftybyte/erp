@@ -1109,12 +1109,66 @@ class BankStatementTest extends TestCase
         $page->set('results', []);
     }
 
+    public function test_pembayaran_tanpa_bukti_tersimpan_lalu_dicocokkan_ke_nota_atau_ditandai_beres(): void
+    {
+        $finance = $this->user('Finance');
+        $suffix  = Str::upper(Str::random(4));
+        $this->actingAs($finance);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $csv = $this->klikBca([
+            ['03/11', "TRSF E-BANKING DB 0311/FTFVA/WS95031 PLAT GALVANIS WARSONO{$suffix}", 427_313, 'DB'],
+            ['04/11', "TRSF E-BANKING DB 0411/FTFVA/WS95031 PINDAH DANA{$suffix}", 9_100_313, 'DB'],
+        ], opening: 20_000_000);
+        \Livewire\Livewire::test(\App\Filament\Resources\BankMutationResource\Pages\UploadMutations::class)
+            ->set('data.files', [\Illuminate\Http\UploadedFile::fake()->createWithContent('mutasi.csv', $csv)])
+            ->call('read')
+            ->assertHasNoErrors();
+
+        $pending = \App\Models\UnprovenPayment::where('payment_account_id', $this->account->id)->orderBy('mutation_date')->get();
+        $this->assertSame([427_313.0, 9_100_313.0], $pending->map(fn ($p) => (float) $p->amount)->all(), 'Uang keluar tanpa pasangan tersimpan.');
+        [$vendor, $move] = $pending->all();
+
+        // Notanya baru diunggah di advance; Cocokkan menemukan dan mengaitkannya.
+        $project = \App\Models\Project::create(['nama_project' => "Galeri Zamrud{$suffix}", 'nama_perusahaan' => "PT Uji{$suffix}", 'status' => 'in_progress']);
+        $advance = Advance::create([
+            'user_id' => $finance->id, 'project_id' => $project->id, 'submission_date' => '2026-10-20', 'category' => 'Project Support',
+            'keterangan_advance' => 'Produksi signage', 'amount' => 5_000_000, 'paid' => 5_000_000, 'status' => Advance::STATUS_DIBAYARKAN, 'paid_at' => '2026-10-21',
+        ]);
+        app(\App\Services\RealisasiService::class)->createBatch($advance, ['uploaded_by' => $finance->id], [
+            ['name' => "Plat galvanis Warsono{$suffix}", 'quantity' => 1, 'price' => 427_313, 'receipt_date' => '2026-11-02'],
+        ]);
+
+        $list = \Livewire\Livewire::test(\App\Filament\Resources\UnprovenPaymentResource\Pages\ListUnprovenPayments::class)
+            ->assertCanSeeTableRecords([$vendor, $move])
+            ->callAction('rematch');
+        $this->assertStringStartsWith('Ada pasangan: ', $vendor->fresh()->note);
+
+        $list->callTableAction('match', $vendor, data: ['pick' => '0'])->assertHasNoTableActionErrors();
+
+        $this->assertNull($vendor->fresh(), 'Hilang dari daftar setelah dicatat.');
+        $mutation = BankMutation::where('payment_account_id', $this->account->id)->sole();
+        $this->assertSame(['nota', $advance->id], [$mutation->targets[0]['type'], $mutation->targets[0]['advance_id']]);
+
+        \Livewire\Livewire::test(\App\Filament\Resources\UnprovenPaymentResource\Pages\ListUnprovenPayments::class)->mountTableAction('match', $move)->assertSee('Belum ada pasangan')->assertDontSee('Catat</span>', false);
+
+        // Yang memang tanpa nota ditandai beres dan tidak tampil di daftar Belum beres.
+        $list->callTableAction('resolve', $move, data: ['resolved_note' => 'Pindah ke rekening tabungan'])
+            ->assertCanNotSeeTableRecords([$move]);
+        $this->assertSame([$finance->id, 'Pindah ke rekening tabungan'], [$move->fresh()->resolved_by, $move->fresh()->resolved_note]);
+
+        // Unggahan ulang tidak membuka lagi yang sudah beres.
+        \App\Models\UnprovenPayment::remember($this->account, [$move->row()], [['status' => 'none', 'note' => 'baru']]);
+        $this->assertNotNull($move->fresh()->resolved_at);
+    }
+
     public function test_tanpa_izin_catat_mutasi_tidak_bisa_membuka_unggah_mutasi(): void
     {
         $this->actingAs($this->user('Staff'));
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         \Livewire\Livewire::test(\App\Filament\Resources\BankMutationResource\Pages\UploadMutations::class)->assertForbidden();
+        \Livewire\Livewire::test(\App\Filament\Resources\UnprovenPaymentResource\Pages\ListUnprovenPayments::class)->assertForbidden();
     }
 
     // =================================================================

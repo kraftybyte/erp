@@ -13,6 +13,7 @@ use App\Models\Invoice;
 use App\Models\PaymentAccount;
 use App\Models\RealisasiItem;
 use App\Models\Transaction;
+use App\Models\UnprovenPayment;
 use App\Models\User;
 use App\Services\InvoicePayment;
 use App\Services\PaymentDate;
@@ -86,6 +87,8 @@ class MutationRecorder
             'upload'             => $upload,
             'recorded_by'        => $by->id,
         ]);
+
+        UnprovenPayment::where('payment_account_id', $account->id)->where('fingerprint', $row['key'])->delete();
 
         $date      = Carbon::parse($row['date']);
         $reference = Str::limit('Mutasi ' . $date->format('d/m/Y') . ': ' . $row['description'], 250, '');
