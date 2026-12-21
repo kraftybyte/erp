@@ -83,6 +83,31 @@ cleanup_staging() {
     return 0
 }
 
+# Backup deploy sebelumnya (dump database + kode lama) dihapus setelah apply
+# berhasil; yang tersisa hanya backup commit ini untuk rollback, supaya disk
+# dan inode hosting tidak penuh. Penanda applied-* dibiarkan: mencegah cron
+# lama menerapkan commit lama lagi.
+old_backups() {
+    local dir
+    for dir in "$WORK"/backup-*; do
+        [ -d "$dir" ] && [ "$dir" != "$BACKUP" ] && echo "$dir"
+    done
+    return 0
+}
+
+cleanup_backups() {
+    local dir count=0 kb=0
+    while read -r dir; do
+        [ -n "$dir" ] || continue
+        kb=$((kb + $(du -sk "$dir" | cut -f1)))
+        rm -rf "$dir"
+        count=$((count + 1))
+    done <<< "$(old_backups)"
+
+    [ "$count" -gt 0 ] && echo "   $count backup deploy lama dihapus ($((kb / 1024)) MB)"
+    return 0
+}
+
 fetch() {
     [ -d "$STAGE" ] && return
     mkdir -p "$WORK"
@@ -175,6 +200,10 @@ plan() {
     echo
     echo "== Migration yang akan dijalankan:"
     pending_migrations | sed 's/^/   /'
+
+    echo
+    echo "== Backup deploy lama yang dihapus setelah apply berhasil:"
+    old_backups | while read -r dir; do echo "   $(basename "$dir") $(du -sh "$dir" | cut -f1)"; done
 }
 
 apply() {
@@ -255,6 +284,7 @@ apply() {
 
     touch "$WORK/applied-$SHA"
     cleanup_staging
+    cleanup_backups
     echo "SELESAI: commit $SHA aktif. Backup: $BACKUP"
 }
 
