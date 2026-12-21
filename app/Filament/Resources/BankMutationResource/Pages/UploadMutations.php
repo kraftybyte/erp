@@ -83,7 +83,7 @@ class UploadMutations extends Page
             ->schema([
                 Forms\Components\FileUpload::make('files')
                     ->label('File mutasi')
-                    ->helperText('CSV/Excel dari internet banking, PDF, atau beberapa screenshot sekaligus.')
+                    ->helperText('E-statement BCA (PDF) atau CSV/Excel dari internet banking: dibaca langsung. PDF bank lain dan screenshot (boleh beberapa sekaligus) dibaca AI.')
                     ->multiple()
                     ->storeFiles(false)
                     ->maxSize(12 * 1024)
@@ -100,7 +100,7 @@ class UploadMutations extends Page
     public function read(): void
     {
         abort_unless(static::canAccess(), 403);
-        // PDF dan screenshot dibaca AI; bisa lebih dari 30 detik.
+        // PDF bank lain dan screenshot dibaca AI; bisa lebih dari 30 detik.
         @set_time_limit(180);
 
         $state  = $this->form->getState();

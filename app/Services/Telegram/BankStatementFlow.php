@@ -56,7 +56,7 @@ class BankStatementFlow
             '',
             'Kirim file mutasi ke chat ini:',
             '• <b>CSV / Excel</b> dari internet banking (KlikBCA, Livin\', BRImo, …), dibaca tanpa AI',
-            '• <b>PDF</b> rekening koran / e-statement',
+            '• <b>PDF e-statement BCA</b>, dibaca tanpa AI; PDF rekening koran bank lain dibaca AI',
             '• <b>Foto / screenshot</b> mutasi m-banking. Mutasi panjang: kirim beberapa screenshot sekaligus sebagai satu album, digabung jadi satu mutasi',
             '',
             'Bot mencocokkan setiap baris:',
