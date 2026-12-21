@@ -57,7 +57,7 @@ Setiap halaman/resource ERP aksesnya lewat izin Shield (Settings → Roles), buk
 ### Navigation Groups
 - CRM → Leads, Client, Product, Quotation, Contract
 - Project → Project, Task Kanban, Timeline
-- Finance → Expense, Advance, Budget, Invoice, Analytics, Faktur (rekap faktur pajak keluaran + nota/struk masukan), Mutasi Rekening (riwayat mutasi yang dicatat lewat /mutasi di bot keuangan; logika di `app/Services/BankStatement/`)
+- Finance → Expense, Advance, Budget, Invoice, Analytics, Faktur (rekap faktur pajak keluaran + nota/struk masukan), Mutasi Rekening (riwayat mutasi yang dicatat lewat /mutasi di bot keuangan; logika di `app/Services/BankStatement/`), Pembayaran tanpa bukti (uang keluar di mutasi yang belum ada nota/expense/advance-nya; tersimpan saat mutasi diunggah, hilang saat dicatat)
 - HR → Employee (bagian Gaji: komponen tetap per karyawan), Absence, Slip Gaji (slip bulanan draft → final & kirim Telegram → dibayar; logika di `app/Services/Payroll.php`, jadwal `gaji:buat`, pengaturan di Settings → General → Gaji)
 
 ### Color Helper Usage

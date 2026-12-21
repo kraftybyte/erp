@@ -4,6 +4,7 @@ namespace App\Filament\Resources\BankMutationResource\Pages;
 
 use App\Filament\Resources\BankMutationResource;
 use App\Models\PaymentAccount;
+use App\Models\UnprovenPayment;
 use App\Services\BankStatement\AiReconciler;
 use App\Services\BankStatement\MutationMatcher;
 use App\Services\BankStatement\MutationRecorder;
@@ -215,6 +216,7 @@ class UploadMutations extends Page
     {
         $account = PaymentAccount::findOrFail($this->accountId);
         $results = app(MutationMatcher::class)->match($this->rows, $account);
+        UnprovenPayment::remember($account, $this->rows, $results);
 
         if ($withAi) {
             // Pendapat kedua dari AI, sama dengan bot; dilewati bila Gemini belum diatur.
