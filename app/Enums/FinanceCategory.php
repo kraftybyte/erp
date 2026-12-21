@@ -16,9 +16,22 @@ enum FinanceCategory: string
     case Entertainment = 'Entertainment';
     case ProjectSupport = 'Project Support';
     case BiayaLain = 'Biaya Lain';
+    case Gaji = 'Gaji';
+    case Lembur = 'Lembur';
+    case FeeFreelance = 'Fee Freelance';
 
     public static function options(): array
     {
         return array_column(self::cases(), 'value', 'value');
+    }
+
+    /**
+     * Pembayaran ke orang (dicatat dari mutasi rekening); tidak dibayar dari petty cash.
+     *
+     * @return array<int, string>
+     */
+    public static function payroll(): array
+    {
+        return [self::Gaji->value, self::Lembur->value, self::FeeFreelance->value];
     }
 }

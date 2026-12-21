@@ -9,6 +9,7 @@ use App\Models\BankMutation;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\PaymentAccount;
+use App\Models\RealisasiItem;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\InvoicePayment;
@@ -20,7 +21,9 @@ use Illuminate\Support\Collection;
  * Mencarikan pasangan setiap baris mutasi di ERP.
  *
  * Uang masuk → invoice penjualan yang belum lunas. Uang keluar → expense dan
- * advance yang sudah Disetujui. Sinyalnya: nominal (sama dengan sisa tagihan
+ * advance yang sudah Disetujui; berita gaji/salary, lemburan, fee freelance →
+ * expense baru; petty cash; selain itu nota advance bernominal sama (hanya
+ * dikaitkan), atau tebakan project bila notanya belum ada. Sinyalnya: nominal (sama dengan sisa tagihan
  * atau nominal pengajuan, gabungan beberapa invoice klien yang sama, potongan
  * PPh 23, pembayaran sebagian), nomor invoice dan nama klien/karyawan di
  * berita transfer, serta tanggal.
@@ -41,6 +44,24 @@ class MutationMatcher
 {
     // Selisih pembulatan rupiah yang masih dianggap sama.
     private const TOLERANCE = 1.0;
+
+    // Berita transfer ke orang: dicatat sebagai expense baru berkategori ini (yang pertama cocok).
+    private const PAYROLL = [
+        'Lembur'        => '/\b(LEMBUR|LEMBURAN|OVERTIME)\b/u',
+        'Fee Freelance' => '/\b(FREELANCE|FREELANCER|HONOR|HONORARIUM)\b/u',
+        'Gaji'          => '/\b(GAJI|SALARY|PAYROLL|THR|UPAH)\b/u',
+    ];
+
+    private const PETTY_CASH = '/\b(PETTY ?CASH|KAS KECIL)\b/u';
+
+    // Jarak terjauh tanggal nota dari tanggal transfer.
+    private const NOTA_DAYS = 45;
+
+    /** @var array<string, array<int, array>>|null nota advance yang belum dikaitkan, per nominal */
+    private ?array $notaPool = null;
+
+    /** @var array<int, string>|null */
+    private ?array $statementDates = null;
 
     private const PPH23 = 0.02;
 
@@ -120,6 +141,10 @@ class MutationMatcher
         $results = [];
         $open    = [];
 
+        $this->statementDates = [min(array_column($rows, 'date')), max(array_column($rows, 'date'))];
+        $this->notaPool       = null;
+        $this->hintIndex      = null;
+
         foreach ($rows as $index => $row) {
             $other = $this->notABill($row);
 
@@ -128,7 +153,7 @@ class MutationMatcher
                 isset($recorded[$index])      => $this->recordedResult($recorded[$index]),
                 $this->isFee($row)            => $this->feeResult($row),
                 $other !== null               => $this->result('other', note: $other),
-                $row['direction'] === 'out'   => $this->classify($this->payoutCandidates($row, $payees)),
+                $row['direction'] === 'out'   => $this->outgoing($row, $payees),
                 default                       => null,
             };
 
@@ -159,6 +184,7 @@ class MutationMatcher
         }
 
         $results = $this->resolveConflicts($rows, $results, $invoices);
+        $results = $this->oneTransferPerNota($results);
 
         foreach ($open as $index) {
             if ($results[$index]['status'] === 'none') {
@@ -1151,6 +1177,265 @@ class MutationMatcher
     // =================================================================
     // Uang keluar → expense / advance
     // =================================================================
+
+    /**
+     * Uang keluar. Berita yang menyebut jenisnya (gaji/salary, lemburan, fee
+     * freelance, petty cash) langsung pasti; pengajuan bernominal sama tetap
+     * bisa dipilih. Selain itu: pengajuan yang menunggu dibayar, lalu nota
+     * advance bernominal sama; tanpa keduanya, tebakan projectnya.
+     *
+     * @param  Collection<int, Expense|Advance>  $payees
+     */
+    private function outgoing(array $row, Collection $payees): array
+    {
+        $payeeResult = $this->classify($this->payoutCandidates($row, $payees));
+        $kind        = $this->spendingKind($row);
+
+        if ($kind !== null) {
+            return $this->result('sure', 0, [$kind, ...$payeeResult['candidates']]);
+        }
+
+        if ($payeeResult['status'] !== 'none') {
+            return $payeeResult;
+        }
+
+        $result = $this->classify($this->weigh($this->notaCandidates($row), $row['amount']));
+
+        if ($result['status'] === 'none') {
+            $result['note'] = $this->projectHint($row);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Gaji/lembur/fee freelance (expense baru) atau petty cash dari berita transfer.
+     */
+    private function spendingKind(array $row): ?array
+    {
+        $text = mb_strtoupper($row['description']);
+        $bca  = BcaDescription::parse($row['description']);
+        $who  = $bca['sender'] !== '' ? $bca['sender'] : '';
+
+        if (preg_match(self::PETTY_CASH, $text)) {
+            $what   = 'Petty cash' . ($who !== '' ? " · {$who}" : '');
+            $target = ['type' => 'petty_cash', 'amount' => round($row['amount'], 2), 'what' => $what];
+            $reason = '✓ berita transfer: petty cash';
+        } else {
+            $category = collect(self::PAYROLL)->search(fn (string $pattern) => (bool) preg_match($pattern, $text));
+
+            if ($category === false) {
+                return null;
+            }
+
+            $description = trim(implode(' · ', array_filter([$bca['remark'], $who]))) ?: $row['description'];
+            $what        = "Expense baru · {$category} · {$description}";
+            $target      = ['type' => 'new_expense', 'category' => $category, 'description' => $description, 'amount' => round($row['amount'], 2), 'what' => $what];
+            $reason      = '✓ berita transfer: ' . mb_strtolower($category);
+        }
+
+        return [
+            'targets'    => [$target],
+            'label'      => $what,
+            'note'       => $target['type'] === 'petty_cash' ? 'uang keluar petty cash, dibandingkan dengan pemakaiannya tiap bulan' : 'dicatat sebagai expense yang sudah dibayar',
+            'identity'   => true,
+            'days'       => null,
+            'confidence' => 100,
+            'reasons'    => [$reason],
+        ];
+    }
+
+    /**
+     * Nota advance (item realisasi) yang nominalnya sama dan tanggalnya dekat.
+     * Hanya dikaitkan ke mutasinya: uang advance sudah dicatat saat dicairkan.
+     */
+    private function notaCandidates(array $row): array
+    {
+        $bca        = BcaDescription::parse($row['description']);
+        $words      = $this->words($bca['counterparty'] !== '' ? $bca['counterparty'] : $row['description']);
+        $candidates = [];
+
+        foreach ($this->notaPool()[(string) round($row['amount'])] ?? [] as $nota) {
+            $days = $this->daysAfter($row['date'], $nota['date']);
+
+            if ($days === null || abs($days) > self::NOTA_DAYS || abs($row['amount'] - $nota['amount']) > self::TOLERANCE) {
+                continue;
+            }
+
+            $vendor  = $this->nameScore($words, $nota['tokens']);
+            $project = $this->nameScore($words, $nota['project_tokens']);
+            $score   = 60 + match (true) {
+                abs($days) === 0 => 25,
+                abs($days) <= 3  => 15,
+                abs($days) <= 14 => 5,
+                default          => -10,
+            };
+            $reasons = ['✓ nominal = nota persis', match (true) {
+                $days === 0 => $nota['dated'] ? '✓ tanggal nota sama dengan transfer' : '• nota tanpa tanggal struk, diunggah di hari transfer',
+                default     => ($nota['dated'] ? '• tanggal nota ' : '• nota tanpa tanggal struk, diunggah ') . abs($days) . ' hari ' . ($days > 0 ? 'sebelum' : 'setelah') . ' transfer',
+            }];
+
+            if ($vendor > 0) {
+                $score    += $vendor === 2 ? 30 : 15;
+                $reasons[] = '✓ nama vendor/barang di berita (' . mb_strtoupper(implode(' ', $this->nameMatches($words, $nota['tokens']))) . ')';
+            }
+
+            if ($project > 0) {
+                $score    += $project === 2 ? 20 : 10;
+                $reasons[] = '✓ project disebut di berita (' . mb_strtoupper(implode(' ', $this->nameMatches($words, $nota['project_tokens']))) . ')';
+            }
+
+            $candidates[] = [
+                'targets'  => [['type' => 'nota', 'id' => $nota['id'], 'advance_id' => $nota['advance_id'], 'amount' => round($row['amount'], 2), 'what' => $nota['label']]],
+                'label'    => $nota['label'],
+                'note'     => 'dikaitkan ke nota ini saja, tanpa transaksi baru',
+                'identity' => $vendor > 0 || $project > 0,
+                'kind'     => 'exact',
+                'exact'    => true,
+                'client'   => "advance:{$nota['advance_id']}",
+                'days'     => $days,
+                'score'    => $score,
+                'reasons'  => $reasons,
+            ];
+        }
+
+        return $candidates;
+    }
+
+    /**
+     * Nota advance di sekitar tanggal mutasi yang belum dikaitkan ke transfer, per nominal.
+     *
+     * @return array<string, array<int, array>>
+     */
+    private function notaPool(): array
+    {
+        if ($this->notaPool !== null) {
+            return $this->notaPool;
+        }
+
+        [$first, $last] = $this->statementDates ?? [today()->toDateString(), today()->toDateString()];
+        $from           = Carbon::parse($first)->subDays(self::NOTA_DAYS)->startOfDay();
+        $to             = Carbon::parse($last)->addDays(self::NOTA_DAYS)->endOfDay();
+        $linked         = self::linkedNotaIds();
+        $this->notaPool = [];
+
+        RealisasiItem::with('realizasi.advance.project.deal')
+            ->whereHas('realizasi.advance', fn ($query) => $query->where('status', '!=', Advance::STATUS_DITOLAK))
+            ->where(fn ($query) => $query->whereBetween('receipt_date', [$from->toDateString(), $to->toDateString()])
+                ->orWhere(fn ($query) => $query->whereNull('receipt_date')->whereHas('realizasi', fn ($batch) => $batch->whereBetween('created_at', [$from, $to]))))
+            ->get()
+            ->reject(fn (RealisasiItem $item) => isset($linked[$item->id]) || ! $item->realizasi?->advance)
+            ->each(function (RealisasiItem $item) {
+                $advance = $item->realizasi->advance;
+                $amount  = (float) ($item->subtotal ?: (float) $item->quantity * (float) $item->price);
+                $date    = $item->receipt_date ?? $item->realizasi->created_at;
+
+                $this->notaPool[(string) round($amount)][] = [
+                    'id'             => $item->id,
+                    'advance_id'     => $advance->id,
+                    'amount'         => $amount,
+                    'date'           => $date,
+                    'dated'          => $item->receipt_date !== null,
+                    'tokens'         => $this->tokens($item->name . ' ' . $item->description),
+                    'project_tokens' => $this->tokens($advance->projectLabel()),
+                    'label'          => "Nota advance #{$advance->id} · " . Text::short($advance->projectLabel(), 40) . ' · ' . Text::short((string) $item->name, 35)
+                        . $this->dated($date) . ' · ' . $this->rupiah($amount),
+                ];
+            });
+
+        return $this->notaPool;
+    }
+
+    /**
+     * Nota yang sudah dikaitkan ke mutasi keluar sebelumnya.
+     *
+     * @return array<int, true>
+     */
+    public static function linkedNotaIds(): array
+    {
+        // shortcut: membaca semua mutasi keluar; pindahkan ke kolom/tabel tersendiri bila sudah puluhan ribu.
+        return BankMutation::where('direction', 'out')->pluck('targets')->flatten(1)
+            ->filter(fn ($target) => is_array($target) && ($target['type'] ?? null) === 'nota')
+            ->mapWithKeys(fn (array $target) => [(int) $target['id'] => true])
+            ->all();
+    }
+
+    /**
+     * Satu nota hanya untuk satu transfer: bila beberapa baris yakin pada nota
+     * yang sama, yang pertama tetap pasti dan sisanya ditinjau.
+     */
+    private function oneTransferPerNota(array $results): array
+    {
+        $taken = [];
+
+        foreach ($results as $index => $result) {
+            $target = $result['status'] === 'sure' ? ($result['candidates'][$result['pick']]['targets'][0] ?? null) : null;
+
+            if (($target['type'] ?? null) !== 'nota') {
+                continue;
+            }
+
+            if (isset($taken[$target['id']])) {
+                $results[$index]['status'] = 'review';
+                $results[$index]['pick']   = null;
+                $results[$index]['note']   = 'Nota yang sama juga cocok dengan transfer lain di file ini.';
+            }
+
+            $taken[$target['id']] = true;
+        }
+
+        return $results;
+    }
+
+    /**
+     * Petunjuk untuk transfer keluar tanpa nota: project yang disebut di
+     * berita, atau project yang notanya menyebut vendor ini.
+     */
+    private function projectHint(array $row): string
+    {
+        $bca    = BcaDescription::parse($row['description']);
+        $words  = $this->words($bca['counterparty'] !== '' ? $bca['counterparty'] : $row['description']);
+        $sender = $bca['sender'] !== '' ? $this->words($bca['sender']) : ['words' => []];
+        $index  = $this->hintIndex();
+        $found  = collect($index['projects'])->filter(fn (array $tokens) => $this->nameScore($words, $tokens) === 2)->keys()->take(2);
+        $why    = 'berita menyebut projectnya';
+
+        if ($found->isEmpty() && $sender['words'] !== []) {
+            $found = collect($index['items'])->filter(fn (array $item) => $this->nameScore($sender, $item['tokens']) === 2)->pluck('project')->unique()->take(2);
+            $why   = 'vendor ini ada di nota project itu';
+        }
+
+        return $found->isEmpty()
+            ? 'Belum ada nota yang cocok, dan projectnya belum ketahuan dari berita. Unggah notanya di advance project terkait, lalu unggah mutasi ini lagi.'
+            : 'Belum ada nota yang cocok. Kemungkinan project: ' . $found->implode(' atau ') . " ({$why}). Unggah notanya di advance project itu, lalu unggah mutasi ini lagi.";
+    }
+
+    /** @var array{projects: array<string, array<int, string>>, items: array<int, array{tokens: array<int, string>, project: string}>}|null */
+    private ?array $hintIndex = null;
+
+    /**
+     * Project dari advance setahun terakhir (kata pembedanya saja: kata yang
+     * ada di lebih dari dua project, mis. "signage", dibuang) dan nota-notanya.
+     */
+    private function hintIndex(): array
+    {
+        if ($this->hintIndex !== null) {
+            return $this->hintIndex;
+        }
+
+        $advances = Advance::with('project.deal')->where('status', '!=', Advance::STATUS_DITOLAK)
+            ->where('submission_date', '>=', now()->subYear()->toDateString())->get();
+        $labels    = $advances->mapWithKeys(fn (Advance $advance) => [$advance->id => $advance->projectLabel()]);
+        $frequency = $labels->unique()->flatMap(fn (string $label) => $this->tokens($label))->countBy();
+        $projects  = $labels->unique()->mapWithKeys(fn (string $label) => [$label => array_values(array_filter($this->tokens($label), fn (string $token) => $frequency[$token] <= 2))])
+            ->filter()->all();
+        $items = RealisasiItem::with('realizasi:id,advance_id')->whereHas('realizasi', fn ($batch) => $batch->whereIn('advance_id', $labels->keys()))
+            ->latest('id')->limit(3000)->get(['id', 'realisasi_id', 'name', 'description'])
+            ->map(fn (RealisasiItem $item) => ['tokens' => $this->tokens($item->name . ' ' . $item->description), 'project' => $labels[$item->realizasi->advance_id] ?? ''])
+            ->filter(fn (array $item) => $item['project'] !== '' && $item['tokens'] !== [])->values()->all();
+
+        return $this->hintIndex = ['projects' => $projects, 'items' => $items];
+    }
 
     /**
      * @param  Collection<int, Expense|Advance>  $payees

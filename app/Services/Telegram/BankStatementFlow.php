@@ -901,7 +901,7 @@ class BankStatementFlow
             '✅ <b>' . count($outcome['recorded']) . ' mutasi dicatat</b> ke rekening ' . e($account->name),
         ];
 
-        foreach (['invoice' => 'invoice dibayar', 'expense' => 'expense dibayarkan', 'advance' => 'advance dibayarkan', 'bank_fee' => 'biaya/pajak bank dicatat', 'bank_interest' => 'bunga bank dicatat', 'linked' => 'pembayaran yang sudah tercatat: tanggal bayarnya disamakan dengan mutasi'] as $type => $label) {
+        foreach (['invoice' => 'invoice dibayar', 'expense' => 'expense dibayarkan', 'advance' => 'advance dibayarkan', 'bank_fee' => 'biaya/pajak bank dicatat', 'bank_interest' => 'bunga bank dicatat', 'new_expense' => 'expense gaji/lembur/fee dicatat', 'petty_cash' => 'petty cash dicatat', 'nota' => 'transfer dikaitkan ke nota advance', 'linked' => 'pembayaran yang sudah tercatat: tanggal bayarnya disamakan dengan mutasi'] as $type => $label) {
             if ($byType->get($type)) {
                 $lines[] = "• {$byType->get($type)} {$label}";
             }
@@ -1091,8 +1091,8 @@ class BankStatementFlow
         $lines    = [];
 
         foreach ($targets as $target) {
-            // Biaya/bunga bank tidak punya tagihan.
-            if (! isset($target['id'])) {
+            // Biaya/bunga bank, gaji, petty cash, dan nota tidak punya tagihan.
+            if (! isset($target['id']) || isset($target['what'])) {
                 continue;
             }
 
@@ -1240,6 +1240,18 @@ class BankStatementFlow
      */
     private function targetBlock(array $target, array $models, array &$running, int $items, bool $compactRepeats = false): array
     {
+        // Gaji/lembur/fee (expense baru), petty cash, nota advance.
+        if (isset($target['what'])) {
+            return [
+                '➡️ <b>' . e(Text::short((string) $target['what'], 110)) . '</b>',
+                '   ✍️ ' . match ($target['type']) {
+                    'new_expense' => 'Expense ' . e((string) ($target['category'] ?? '')) . ' baru, langsung dibayar <b>' . $this->rupiah($target['amount']) . '</b>',
+                    'petty_cash'  => 'Uang keluar petty cash <b>' . $this->rupiah($target['amount']) . '</b>, dibandingkan dengan pemakaiannya tiap bulan',
+                    default       => 'Dikaitkan ke nota ini saja, tanpa transaksi baru (uang advance sudah dicatat saat dicairkan)',
+                },
+            ];
+        }
+
         if (! isset($target['id'])) {
             $interest = $target['type'] === 'bank_interest';
 
@@ -1422,6 +1434,10 @@ class BankStatementFlow
             $what = $target['type'] === 'invoice' ? 'Invoice ' . e(Invoice::whereKey($target['id'])->value('uuid') ?? "#{$target['id']}") : ucfirst($target['type']) . ($target['id'] ? " #{$target['id']}" : '');
 
             return "🔗 {$what}: sudah tercatat " . $this->rupiah($target['amount']) . ', tanggal bayar disamakan dengan mutasi';
+        }
+
+        if (isset($target['what'])) {
+            return '➡️ ' . e(Text::short((string) $target['what'], 90)) . ': ' . ($target['type'] === 'nota' ? 'dikaitkan ke nota' : 'dicatat ' . $this->rupiah($target['amount']));
         }
 
         if (! isset($target['id'])) {

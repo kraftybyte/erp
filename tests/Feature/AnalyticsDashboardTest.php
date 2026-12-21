@@ -119,12 +119,17 @@ class AnalyticsDashboardTest extends TestCase
         $admin->assignRole('super_admin');
         $this->actingAs($admin);
 
+        // Petty cash dari mutasi rekening memunculkan tabel perbandingannya.
+        $account = \App\Models\PaymentAccount::create(['name' => 'Rekening Tes ' . Str::random(4), 'bank_name' => 'BCA', 'account_number' => '2', 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
+        \App\Models\Transaction::create(['payment_account_id' => $account->id, 'type' => 'out', 'category' => 'petty_cash', 'amount' => 2_000_000, 'transaction_date' => today()->toDateString(), 'description' => 'Petty cash: tes']);
+
         Livewire::withQueryParams(['activeTab' => 'advance_analysis'])
             ->test(AnalyticsDashboard::class)
             ->assertSet('activeTab', 'expenses')
             ->assertSeeHtml('Advance & Expense')
             ->assertSee('Uang keluar untuk apa')
             ->assertSee('Advance yang notanya belum lengkap')
+            ->assertSee('Petty cash per bulan')
             ->assertDontSee('Advance Analysis');
     }
 

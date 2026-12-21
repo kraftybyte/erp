@@ -2,6 +2,7 @@
 
 namespace App\Services\BankStatement;
 
+use App\Enums\FinanceCategory;
 use App\Exceptions\InvoicePaymentException;
 use App\Exceptions\PaymentDateException;
 use App\Exceptions\PayoutException;
@@ -10,6 +11,7 @@ use App\Models\BankMutation;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\PaymentAccount;
+use App\Models\RealisasiItem;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\InvoicePayment;
@@ -25,7 +27,9 @@ use Illuminate\Support\Str;
 /**
  * Mencatat mutasi yang sudah dipastikan Finance: pembayaran invoice lewat
  * InvoicePayment, expense/advance lewat Payout (jalur yang sama dengan ERP),
- * dengan tanggal transaksi = tanggal mutasi. Pembayaran yang sudah dicatat
+ * dengan tanggal transaksi = tanggal mutasi. Gaji/lembur/fee freelance
+ * menjadi expense baru yang langsung dibayar; petty cash menjadi uang keluar
+ * rekening; nota advance hanya dikaitkan (tanpa transaksi). Pembayaran yang sudah dicatat
  * manual di ERP tidak dicatat lagi, tetapi dikaitkan ke mutasinya dan
  * tanggalnya disamakan dengan tanggal bank.
  *
@@ -94,8 +98,20 @@ class MutationRecorder
                 continue;
             }
 
-            if (in_array($target['type'], ['bank_fee', 'bank_interest'], true)) {
+            if (in_array($target['type'], ['bank_fee', 'bank_interest', 'petty_cash'], true)) {
                 $targets[] = $target + ['transaction_id' => $this->bankCharge($account, $by, $mutation, $target, $row, $date)];
+
+                continue;
+            }
+
+            if ($target['type'] === 'nota') {
+                $targets[] = $this->linkNota($target);
+
+                continue;
+            }
+
+            if ($target['type'] === 'new_expense') {
+                $targets[] = $this->newExpense($account, $by, $target, $date, $reference);
 
                 continue;
             }
@@ -156,8 +172,58 @@ class MutationRecorder
     }
 
     /**
-     * Biaya admin/pajak (keluar) atau bunga (masuk) bank sebagai transaksi
-     * rekening, supaya saldo ERP sama dengan saldo bank.
+     * Transfer vendor yang notanya sudah ada di advance: dikaitkan saja, karena
+     * uang advance sudah dicatat saat dicairkan. Satu nota satu transfer.
+     */
+    private function linkNota(array $target): array
+    {
+        $item = RealisasiItem::with('realizasi')->findOrFail((int) $target['id']);
+
+        if (isset(MutationMatcher::linkedNotaIds()[$item->id])) {
+            throw new PayoutException('Nota ini sudah dikaitkan ke mutasi lain.');
+        }
+
+        return ['type' => 'nota', 'id' => $item->id, 'advance_id' => $item->realizasi?->advance_id, 'amount' => (float) $target['amount'], 'what' => (string) ($target['what'] ?? "Nota #{$item->id}")];
+    }
+
+    /**
+     * Gaji, lembur, atau fee freelance: expense baru atas nama yang mencatat,
+     * langsung dibayar dari rekening ini. Tanpa notifikasi pengajuan dan
+     * tombol Setujui/Tolak: ini pembukuan transfer yang sudah terjadi.
+     */
+    private function newExpense(PaymentAccount $account, User $by, array $target, Carbon $date, string $reference): array
+    {
+        if (! in_array($target['category'] ?? null, FinanceCategory::payroll(), true) || (float) $target['amount'] <= 0) {
+            throw new PayoutException('Kategori expense dari mutasi tidak dikenal.');
+        }
+
+        $expense = Expense::withoutEvents(function () use ($account, $by, $target, $date, $reference) {
+            $expense = Expense::create([
+                'user_id'            => $by->id,
+                'submission_date'    => $date->toDateString(),
+                'category'           => $target['category'],
+                'keterangan_expense' => Str::limit((string) $target['description'], 250, ''),
+                'amount'             => (float) $target['amount'],
+                'status'             => 'Disetujui',
+                'approved_by'        => $by->id,
+            ]);
+
+            return $this->payout->expense($expense, (float) $target['amount'], $account, $by, ['reference' => $reference], $date);
+        });
+
+        return [
+            'type'           => 'new_expense',
+            'id'             => $expense->id,
+            'category'       => $expense->category,
+            'amount'         => (float) $target['amount'],
+            'what'           => (string) ($target['what'] ?? "Expense #{$expense->id}"),
+            'transaction_id' => Transaction::where('reference_type', 'expense')->where('reference_id', $expense->id)->latest('id')->value('id'),
+        ];
+    }
+
+    /**
+     * Biaya admin/pajak (keluar) atau bunga (masuk) bank, atau petty cash
+     * (keluar), sebagai transaksi rekening supaya saldo ERP sama dengan bank.
      */
     private function bankCharge(PaymentAccount $account, User $by, BankMutation $mutation, array $target, array $row, Carbon $date): int
     {
@@ -171,7 +237,11 @@ class MutationRecorder
             'reference_type'     => 'bank_mutation',
             'reference_id'       => $mutation->id,
             'transaction_date'   => $date->toDateString(),
-            'description'        => ($interest ? 'Bunga bank: ' : 'Biaya bank: ') . Str::limit($row['description'], 200, ''),
+            'description'        => match ($target['type']) {
+                'bank_interest' => 'Bunga bank: ',
+                'petty_cash'    => 'Petty cash: ',
+                default         => 'Biaya bank: ',
+            } . Str::limit($row['description'], 200, ''),
         ]);
 
         $account->syncBalanceFromTransactions();

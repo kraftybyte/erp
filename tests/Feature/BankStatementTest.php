@@ -469,6 +469,78 @@ class BankStatementTest extends TestCase
         $this->assertSame([['type' => 'advance', 'id' => $advance->id, 'amount' => 2_345_671.0]], $results[1]['candidates'][$results[1]['pick']]['targets']);
     }
 
+    public function test_gaji_petty_cash_dan_transfer_vendor_dicocokkan_ke_nota_advance(): void
+    {
+        $finance = $this->user('Finance');
+        $suffix  = Str::upper(Str::random(4));
+        $project = \App\Models\Project::create(['nama_project' => "Galeri Zamrud{$suffix}", 'nama_perusahaan' => "PT Uji{$suffix}", 'status' => 'in_progress']);
+        $advance = Advance::create([
+            'user_id' => $finance->id, 'project_id' => $project->id, 'submission_date' => '2026-10-20', 'category' => 'Project Support',
+            'keterangan_advance' => 'Produksi signage', 'amount' => 5_000_000, 'paid' => 5_000_000, 'status' => Advance::STATUS_DIBAYARKAN, 'paid_at' => '2026-10-21',
+        ]);
+        app(\App\Services\RealisasiService::class)->createBatch($advance, ['uploaded_by' => $finance->id], [
+            ['name' => "Plat galvanis Warsono{$suffix}", 'quantity' => 1, 'price' => 427_313, 'receipt_date' => '2026-11-03'],
+        ]);
+        $nota = \App\Models\RealisasiItem::where('name', "Plat galvanis Warsono{$suffix}")->sole();
+
+        $rows = [
+            $this->row('out', 5_150_313, 'TRSF E-BANKING DB 0311/FTSCY/WS95051  5150313.00  SALARY SIGNCARE NOV 2026  AGUS PRASETYO'),
+            $this->row('out', 715_313, 'TRSF E-BANKING DB 0311/FTSCY/WS95051  715313.00  LEMBURAN 2-7NOV26  AGUS PRASETYO'),
+            $this->row('out', 2_000_313, 'TRSF E-BANKING DB 0311/FTSCY/WS95051  2000313.00  PETTY CASH  SLAMET RAHARJO'),
+            $this->row('out', 427_313, "TRSF E-BANKING DB 0311/FTSCY/WS95051  427313.00  PLAT GALVANIS  WARSONO{$suffix} PLAT"),
+            $this->row('out', 1_917_313, "TRSF E-BANKING DB 0311/FTSCY/WS95051  1917313.00  TERMIN 2 ZAMRUD{$suffix}  DIAN PERMANA"),
+            $this->row('out', 3_017_313, 'TRSF E-BANKING DB 0311/FTSCY/WS95051  3017313.00  FEE SIGNCARE FREELANCE OCT 2026  RINA'),
+        ];
+        $results = $this->match($rows);
+        $picked  = fn (int $i) => $results[$i]['candidates'][$results[$i]['pick']]['targets'][0];
+
+        $this->assertSame(['sure', 'sure', 'sure', 'sure', 'none', 'sure'], array_column($results, 'status'));
+        $this->assertSame(['new_expense', 'Gaji', 'SALARY SIGNCARE NOV 2026 · AGUS PRASETYO'], [$picked(0)['type'], $picked(0)['category'], $picked(0)['description']]);
+        $this->assertSame(['new_expense', 'Lembur'], [$picked(1)['type'], $picked(1)['category']]);
+        $this->assertSame('petty_cash', $picked(2)['type']);
+        $this->assertSame(['nota', $nota->id, $advance->id], [$picked(3)['type'], $picked(3)['id'], $picked(3)['advance_id']]);
+        $this->assertSame(['new_expense', 'Fee Freelance'], [$picked(5)['type'], $picked(5)['category']]);
+        $this->assertStringContainsString("Kemungkinan project: PT Uji{$suffix} | Galeri Zamrud{$suffix}", $results[4]['note'], 'Project yang disebut di berita.');
+
+        // Dicatat: tanpa notifikasi pengajuan; nota hanya dikaitkan, tanpa transaksi.
+        $notifications = \Illuminate\Notifications\DatabaseNotification::count();
+        $items         = array_map(fn (int $i) => ['row' => $rows[$i], 'targets' => [$picked($i)]], [0, 1, 2, 3, 5]);
+        $outcome       = app(MutationRecorder::class)->record($this->account, $finance, $items, 'unggahan-tes');
+
+        $this->assertCount(5, $outcome['recorded']);
+        $this->assertSame([], $outcome['failed']);
+        $this->assertSame($notifications, \Illuminate\Notifications\DatabaseNotification::count());
+
+        $salary = Expense::find($outcome['recorded'][0]['targets'][0]['id']);
+        $this->assertSame(['Gaji', 'Dibayarkan', 5_150_313.0, '2026-11-03', $finance->id], [$salary->category, $salary->status, (float) $salary->paid, $salary->submission_date->toDateString(), $salary->user_id]);
+        $this->assertSame(1, Transaction::where('category', 'petty_cash')->where('payment_account_id', $this->account->id)->where('amount', 2_000_313)->count());
+        $this->assertNull($outcome['recorded'][3]['targets'][0]['transaction_id'] ?? null);
+        $this->assertEquals(-(5_150_313 + 715_313 + 2_000_313 + 3_017_313), $this->account->fresh()->current_balance, 'Transfer vendor yang dikaitkan ke nota tidak mengubah saldo.');
+
+        // Nota yang sudah dikaitkan tidak ditawarkan untuk transfer lain.
+        $again = $this->match([$this->row('out', 427_313, "TRSF E-BANKING DB 0411/FTSCY/WS95051  427313.00  PLAT GALVANIS  WARSONO{$suffix} PLAT", '2026-11-04')]);
+        $this->assertSame('none', $again[0]['status']);
+        $this->assertStringContainsString("vendor ini ada di nota project itu", $again[0]['note']);
+
+        // Petty cash November: diterima 2.000.313; dipakai = expense kantor + nota yang tidak dibayar lewat transfer vendor.
+        Expense::create(['user_id' => $finance->id, 'submission_date' => '2026-11-05', 'category' => 'Operasional Kantor', 'keterangan_expense' => 'Galon', 'amount' => 300_000, 'status' => 'Pending']);
+        app(\App\Services\RealisasiService::class)->createBatch($advance->fresh(), ['uploaded_by' => $finance->id], [
+            ['name' => 'Baut dan kabel', 'quantity' => 1, 'price' => 150_000, 'receipt_date' => '2026-11-06'],
+        ]);
+        $page            = app(\App\Filament\Pages\AnalyticsDashboard::class);
+        $page->dateRange = 'custom';
+        $page->dateFrom  = '2026-11-01';
+        $page->dateTo    = '2026-11-30';
+        $november        = collect($page->getSpendingReport()['petty'])->firstWhere('label', 'Nov 2026');
+
+        $this->assertEquals(2_000_313, $november['received']);
+        $other = (float) Expense::whereBetween('submission_date', ['2026-11-01', '2026-11-30'])->where('status', '!=', 'Ditolak')
+            ->whereNotIn('category', \App\Enums\FinanceCategory::payroll())->whereNotIn('id', Transaction::where('reference_type', 'expense')->select('reference_id'))->sum('amount');
+        $this->assertEqualsWithDelta($other, $november['expense'], 1, 'Gaji/lembur/fee dan expense yang dibayar dari rekening tidak ikut.');
+        $this->assertGreaterThanOrEqual(150_000, $november['nota']);
+        $this->assertEqualsWithDelta($november['received'] - $november['expense'] - $november['nota'], $november['difference'], 1);
+    }
+
     public function test_biaya_dan_bunga_bank_dilewati_tapi_nama_orang_tidak(): void
     {
         $results = $this->match([
