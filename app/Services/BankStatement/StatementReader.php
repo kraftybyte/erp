@@ -14,7 +14,8 @@ use Throwable;
  * - CSV, XLS, XLSX: kolomnya dikenali dari judul (tanggal, keterangan,
  *   debet/kredit atau jumlah + DB/CR, saldo), tanpa AI. Format yang tidak
  *   dikenali diteruskan ke Gemini sebagai teks.
- * - PDF dan foto (e-statement, screenshot m-banking): dibaca Gemini.
+ * - PDF e-statement / rekening koran BCA: dibaca dari teks PDF-nya, tanpa AI.
+ * - PDF lain dan foto (e-statement bank lain, screenshot m-banking): dibaca Gemini.
  *
  * Hasilnya diperiksa: saldo awal + kredit − debet harus sama dengan saldo
  * akhir (atau saldo per baris berurutan), supaya baris yang terlewat atau
@@ -22,7 +23,7 @@ use Throwable;
  *
  * Bentuk hasil: ['bank', 'account_number', 'period_start', 'period_end',
  * 'opening', 'closing', 'rows' => [['key', 'date', 'description', 'amount',
- * 'direction' => in|out, 'balance']], 'skipped', 'source' => tabel|ai,
+ * 'direction' => in|out, 'balance']], 'skipped', 'source' => tabel|pdf|ai,
  * 'check' => ['status' => ok|mismatch|unknown, 'difference', 'method']].
  */
 class StatementReader
@@ -81,7 +82,8 @@ class StatementReader
 
             $statement = $this->fromTable($table) ?? $this->fromAi(['text' => $this->tableText($table)]);
         } else {
-            $statement = $this->fromAi(['file' => ['mime' => $type === 'pdf' ? 'application/pdf' : $type, 'data' => $data]]);
+            $statement = ($type === 'pdf' ? $this->fromBcaPdf($data) : null)
+                ?? $this->fromAi(['file' => ['mime' => $type === 'pdf' ? 'application/pdf' : $type, 'data' => $data]]);
         }
 
         return $this->result($statement);
@@ -369,6 +371,106 @@ class StatementReader
     private function tableText(array $table): string
     {
         return mb_substr(implode("\n", array_map(fn ($row) => implode(' | ', array_map(fn ($cell) => is_float($cell) ? rtrim(rtrim(number_format($cell, 2, '.', ''), '0'), '.') : (string) $cell, $row)), $table)), 0, 300_000);
+    }
+
+    // =================================================================
+    // E-statement BCA (PDF berisi teks, tanpa AI)
+    // =================================================================
+
+    /**
+     * Rekening koran / e-statement BCA dibaca dari posisi teksnya. Kolom
+     * TANGGAL, KETERANGAN (beberapa baris per transaksi), CBG, MUTASI
+     * (akhiran DB = keluar), SALDO; ringkasan SALDO AWAL/AKHIR di halaman
+     * terakhir. null bila PDF-nya bukan format ini (lalu dibaca AI).
+     */
+    private function fromBcaPdf(string $data): ?array
+    {
+        $meta    = ['bank' => 'BCA', 'account_number' => null, 'period_start' => null, 'period_end' => null, 'opening' => null, 'closing' => null];
+        $rows    = [];
+        $skipped = 0;
+        $done    = false;
+        $text    = fn (array $runs) => trim(preg_replace('/\s+/u', ' ', implode(' ', array_column($runs, 'text'))));
+
+        foreach (PdfText::lines($data) ?? [] as $lines) {
+            $split   = null; // kiri: tanggal & keterangan; kanan (mulai kolom CBG): kode cabang, mutasi, saldo
+            $current = null;
+
+            foreach ($lines as $line) {
+                $all = $text($line);
+
+                if ($split === null) {
+                    if (preg_match('/NO\. ?REKENING\s*:\s*([\d\- ]{6,})/', $all, $m)) {
+                        $meta['account_number'] = preg_replace('/\D/', '', $m[1]);
+                    }
+
+                    if (preg_match('/PERIODE\s*:\s*([A-Z]+)\s+(\d{4})/', $all, $m) && ($month = self::MONTHS[strtolower(substr($m[1], 0, 3))] ?? null)) {
+                        $meta['period_start'] = Carbon::create((int) $m[2], $month)->toDateString();
+                        $meta['period_end']   = Carbon::create((int) $m[2], $month)->endOfMonth()->toDateString();
+                    }
+
+                    if ($all === 'TANGGAL KETERANGAN CBG MUTASI SALDO') {
+                        $split = array_values(array_filter($line, fn ($run) => $run['text'] === 'CBG'))[0]['x'] - 10;
+                    }
+
+                    continue;
+                }
+
+                if (preg_match('/^(SALDO AWAL|SALDO AKHIR|MUTASI CR|MUTASI DB)\s*:\s*([\d,]+\.\d{2})/', $all, $m)) {
+                    $done = true;
+
+                    if (str_starts_with($m[1], 'SALDO')) {
+                        $meta[$m[1] === 'SALDO AWAL' ? 'opening' : 'closing'] = $this->money($m[2])[0];
+                    }
+
+                    continue;
+                }
+
+                $left  = array_values(array_filter($line, fn ($run) => $run['x'] < $split));
+                $right = $text(array_filter($line, fn ($run) => $run['x'] >= $split));
+
+                if ($done || $left === []) {
+                    continue; // "Bersambung ke halaman berikut", atau sesudah ringkasan
+                }
+
+                if (preg_match('/^\d{2}\/\d{2}$/', $left[0]['text'])) {
+                    $description = $text(array_slice($left, 1));
+                    $current     = null;
+
+                    if ($description === 'SALDO AWAL') {
+                        $meta['opening'] ??= $this->money($right)[0];
+
+                        continue;
+                    }
+
+                    // "800,000.00 DB 330,687,664.00", "0998 30,000.00 DB", "756,000.00": saldo hanya di transaksi terakhir tiap hari.
+                    if (! preg_match('/^(?:\d{4} )?([\d,]+\.\d{2})(?: (DB|CR))?(?: ([\d,]+\.\d{2}))?$/', $right, $m)) {
+                        $skipped++;
+
+                        continue;
+                    }
+
+                    $rows[] = [
+                        'date'        => $this->date($left[0]['text'], $meta['period_end'] ? (int) substr($meta['period_end'], 0, 4) : null),
+                        'description' => $description,
+                        'amount'      => $this->money($m[1])[0],
+                        'direction'   => ($m[2] ?? '') === 'DB' ? 'out' : 'in',
+                        'balance'     => isset($m[3]) ? $this->money($m[3])[0] : null,
+                    ];
+                    $current = array_key_last($rows);
+
+                    continue;
+                }
+
+                // Baris lanjutan keterangan. TRSF E-BANKING: kode · nominal · berita · nama, seperti
+                // KlikBCA Bisnis (dua spasi menjadi " · "); BI-FAST dkk. satu baris ("… DR 014 NAMA"),
+                // karena baris terakhirnya bukan nama (mis. "KBB").
+                if ($current !== null && $right === '') {
+                    $rows[$current]['description'] .= (str_starts_with($rows[$current]['description'], 'TRSF') ? '  ' : ' ') . $text($left);
+                }
+            }
+        }
+
+        return $rows === [] ? null : $this->finish($meta, $rows, $skipped, 'pdf');
     }
 
     // =================================================================

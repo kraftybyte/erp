@@ -181,6 +181,28 @@ class BankStatementTest extends TestCase
         $this->assertSame('ok', $statement['check']['status']);
     }
 
+    public function test_e_statement_bca_pdf_dibaca_tanpa_ai(): void
+    {
+        // E-statement BCA tiruan berisi data palsu: terenkripsi AES-256 tanpa password seperti
+        // aslinya, kolom nominal ditulis terpisah dari keterangan, dua halaman, ringkasan di akhir.
+        // Kunci Gemini kosong (setUp): bila pembaca BCA gagal, file ini tidak terbaca sama sekali.
+        $statement = $this->read(file_get_contents(base_path('tests/fixtures/bca-estatement.pdf')), 'ESTATEMENT_1234567890_202610.pdf');
+
+        $this->assertSame(
+            ['BCA', '1234567890', '2026-10-01', '2026-10-31', 10_000_000.0, 10_720_000.0, 'pdf', 'ok', 0],
+            [$statement['bank'], $statement['account_number'], $statement['period_start'], $statement['period_end'], $statement['opening'], $statement['closing'], $statement['source'], $statement['check']['status'], $statement['skipped']],
+        );
+        $this->assertSame([
+            ['2026-10-02', 'in', 2_500_000.0, 'TRSF E-BANKING CR 0210/FTSCY/WS95051 · 2500000.00 · DP LOGO PI/ · 0130105/00002 · BUDI KARYA MANDIRI', null],
+            ['2026-10-02', 'out', 750_000.0, 'TRSF E-BANKING DB 0210/FTSCY/WS95051 · 750000.00 · PETTY CASH · ANDI PRATAMA', 11_750_000.0],
+            ['2026-10-05', 'out', 30_000.0, 'BIAYA ADM', null],
+            ['2026-10-05', 'out', 1_000_000.0, 'BI-FAST DB BIF TRANSFER KE 014 SITI AMINAH KBB', 10_720_000.0],
+        ], array_map(fn ($row) => [$row['date'], $row['direction'], $row['amount'], $row['description'], $row['balance']], $statement['rows']));
+
+        $bca = \App\Services\BankStatement\BcaDescription::parse($statement['rows'][0]['description']);
+        $this->assertSame(['DP LOGO PI/ 0130105/00002', 'BUDI KARYA MANDIRI'], [$bca['remark'], $bca['sender']]);
+    }
+
     public function test_angka_dan_tanggal_dari_berbagai_bank(): void
     {
         $reader = app(StatementReader::class);
