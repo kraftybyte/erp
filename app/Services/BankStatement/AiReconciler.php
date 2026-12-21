@@ -40,7 +40,10 @@ class AiReconciler
      */
     public function review(array $rows, array $results): array
     {
-        $indexes = array_slice(array_keys(array_filter($results, fn ($result) => in_array($result['status'], ['sure', 'review', 'none'], true))), 0, self::MAX_ROWS);
+        // Gaji, petty cash, dan nota advance tidak ditanyakan: AI hanya mengenal invoice dan pengajuan.
+        $reviewable = fn (array $result) => in_array($result['status'], ['sure', 'review', 'none'], true)
+            && collect($result['candidates'])->flatMap(fn (array $candidate) => $candidate['targets'])->every(fn (array $target) => in_array($target['type'], ['invoice', 'expense', 'advance'], true));
+        $indexes = array_slice(array_keys(array_filter($results, $reviewable)), 0, self::MAX_ROWS);
 
         if ($indexes === [] || ! $this->gemini->isConfigured()) {
             return ['results' => $results, 'summary' => null, 'error' => null];

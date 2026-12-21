@@ -371,3 +371,38 @@ if (class_exists(\App\Services\FinanceAdvisor::class)) {
 } else {
     echo "Belum di-deploy.\n";
 }
+
+// Bahan pencocokan uang keluar dari e-statement (gaji, petty cash, nota project).
+$section('Uang keluar Sep–Nov 2026: cara tercatat di ERP');
+[$from, $to] = ['2026-09-01', '2026-11-30'];
+echo "Expense per kategori/status (tanggal bon {$from}..{$to}):\n";
+DB::table('expenses')->whereNull('deleted_at')->whereBetween('submission_date', [$from, $to])
+    ->selectRaw('category, status, COUNT(*) n, SUM(amount) total')->groupBy('category', 'status')->orderByDesc('total')->get()
+    ->each(fn ($r) => print("   {$r->category} [{$r->status}] {$r->n}× {$rupiah($r->total)}\n"));
+echo "Expense per orang:\n";
+DB::table('expenses')->join('users', 'users.id', '=', 'expenses.user_id')->whereNull('expenses.deleted_at')->whereBetween('submission_date', [$from, $to])
+    ->selectRaw("CONCAT(users.firstname, ' ', users.lastname) name, COUNT(*) n, SUM(expenses.amount) total")->groupBy('users.id', 'users.firstname', 'users.lastname')->orderByDesc('total')->limit(15)->get()
+    ->each(fn ($r) => print("   {$r->name}: {$r->n}× {$rupiah($r->total)}\n"));
+echo "Advance per orang (diajukan {$from}..{$to}; paralel = petty cash):\n";
+DB::table('advances')->join('users', 'users.id', '=', 'advances.user_id')->whereNull('advances.deleted_at')->whereBetween('advances.submission_date', [$from, $to])
+    ->selectRaw("CONCAT(users.firstname, ' ', users.lastname) name, COUNT(*) n, SUM(advances.amount) total, SUM(advances.pay_parallel) paralel, COUNT(DISTINCT advances.project_id) projects, GROUP_CONCAT(DISTINCT advances.status) statuses")
+    ->groupBy('users.id', 'users.firstname', 'users.lastname')->orderByDesc('total')->limit(15)->get()
+    ->each(fn ($r) => print("   {$r->name}: {$r->n}× {$rupiah($r->total)} · paralel {$r->paralel} · {$r->projects} project · {$r->statuses}\n"));
+echo "Nota realisasi per pemegang advance (tanggal struk {$from}..{$to}):\n";
+DB::table('realisasi_items')->join('realisasi_batches', 'realisasi_batches.id', '=', 'realisasi_items.realisasi_id')->join('advances', 'advances.id', '=', 'realisasi_batches.advance_id')
+    ->join('users', 'users.id', '=', 'advances.user_id')->whereNull('advances.deleted_at')->whereBetween('realisasi_items.receipt_date', [$from, $to])
+    ->selectRaw("CONCAT(users.firstname, ' ', users.lastname) name, COUNT(*) n, SUM(realisasi_items.subtotal) total, COUNT(DISTINCT advances.id) advances")->groupBy('users.id', 'users.firstname', 'users.lastname')->orderByDesc('total')->limit(15)->get()
+    ->each(fn ($r) => print("   {$r->name}: {$r->n} nota {$rupiah($r->total)} di {$r->advances} advance\n"));
+echo 'Nota realisasi tanpa tanggal struk: ' . DB::table('realisasi_items')->whereNull('receipt_date')->count() . "\n";
+echo "Uang keluar tercatat di rekening per jenis ({$from}..{$to}):\n";
+DB::table('transactions')->where('type', 'out')->whereBetween('transaction_date', [$from, $to])
+    ->selectRaw("COALESCE(reference_type, '-') ref, COALESCE(category, '-') cat, COUNT(*) n, SUM(amount) total")->groupBy('ref', 'cat')->orderByDesc('total')->get()
+    ->each(fn ($r) => print("   {$r->ref} / {$r->cat}: {$r->n}× {$rupiah($r->total)}\n"));
+echo 'Slip gaji: ' . (\Illuminate\Support\Facades\Schema::hasTable('payslips')
+    ? DB::table('payslips')->selectRaw('period, status, COUNT(*) n, SUM(net) total')->groupBy('period', 'status')->orderBy('period')->get()
+        ->map(fn ($r) => "{$r->period} {$r->status} {$r->n}× {$rupiah($r->total)}")->whenEmpty(fn ($c) => collect(['belum ada']))->implode(' · ')
+    : 'tabel belum ada') . "\n";
+echo 'Karyawan dengan komponen gaji: ' . (\Illuminate\Support\Facades\Schema::hasTable('payroll_components') ? DB::table('payroll_components')->distinct()->count('user_id') : '-')
+    . ' · user aktif: ' . DB::table('users')->count() . "\n";
+echo 'Advance paralel (petty cash) aktif: ' . DB::table('advances')->whereNull('deleted_at')->where('pay_parallel', true)->count()
+    . ' · project: ' . DB::table('projects')->count() . "\n";

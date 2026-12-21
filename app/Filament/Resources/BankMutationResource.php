@@ -97,6 +97,9 @@ class BankMutationResource extends Resource
                 'advance' => ["Advance #{$target['id']}", AdvanceResource::getUrl('view', ['record' => $target['id']])],
                 'bank_fee'      => ['Biaya / pajak bank', null],
                 'bank_interest' => ['Bunga / jasa giro bank', null],
+                'new_expense'   => ["Expense #{$target['id']} · " . ($target['category'] ?? ''), ExpenseResource::getUrl('view', ['record' => $target['id']])],
+                'petty_cash'    => ['Petty cash', null],
+                'nota'          => [(string) ($target['what'] ?? 'Nota advance'), ! empty($target['advance_id']) ? AdvanceResource::getUrl('view', ['record' => $target['advance_id']]) : null],
                 default   => [ucfirst((string) $target['type']), null],
             };
 

@@ -162,6 +162,34 @@
             </div>
         </div>
 
+        {{-- Petty cash: yang ditransfer vs yang dipakai (muncul setelah ada petty cash dari mutasi) --}}
+        @if(count($report['petty']))
+            <div class="card">
+                <div class="card-header"><h3><x-heroicon-o-wallet class="stat-icon" /> Petty cash per bulan</h3></div>
+                <div class="card-body" style="padding:0;">
+                    <div class="table-wrapper">
+                        <table class="data-table sr-table">
+                            <thead>
+                                <tr><th>Bulan</th><th class="num">Diterima</th><th class="num">Expense</th><th class="num">Nota advance</th><th class="num">Sisa / kurang</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach($report['petty'] as $month)
+                                    <tr>
+                                        <td>{{ $month['label'] }}</td>
+                                        <td class="num">{{ $month['received'] > 0 ? $short($month['received']) : '–' }}</td>
+                                        <td class="num">{{ $month['expense'] > 0 ? $short($month['expense']) : '–' }}</td>
+                                        <td class="num">{{ $month['nota'] > 0 ? $short($month['nota']) : '–' }}</td>
+                                        <td class="num sr-tone-{{ $month['difference'] < 0 ? 'danger' : 'success' }}">{{ abs($month['difference']) < 1 ? 'pas' : ($month['difference'] < 0 ? 'kurang ' : 'sisa ') . $short($month['difference']) }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="sr-sub" style="padding:.75rem 1rem;">Diterima: transfer berita "petty cash" yang dicatat dari mutasi. Dipakai: expense menurut tanggal bon (tanpa gaji, lembur, fee freelance, dan yang dibayar langsung dari rekening) ditambah nota advance yang tidak dibayar lewat transfer ke vendor.</p>
+                </div>
+            </div>
+        @endif
+
         {{-- Advance yang notanya belum lengkap; klik nama untuk melihat struknya --}}
         <div class="card">
             <div class="card-header">

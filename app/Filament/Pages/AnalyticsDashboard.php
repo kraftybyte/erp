@@ -354,6 +354,7 @@ class AnalyticsDashboard extends Page
         })->filter(fn (array $month) => $month['in'] > 0 || $month['out'] > 0)->values();
 
         return [
+            'petty'    => $this->pettyCash($to, $months, $lines),
             'period'   => $period->label(),
             'cards'    => [
                 ['label' => 'Uang masuk', 'value' => $moneyIn, 'tone' => 'success',
@@ -382,6 +383,44 @@ class AnalyticsDashboard extends Page
     }
 
     /**
+     * Petty cash per bulan: yang ditransfer (mutasi berita PETTY CASH) dibanding
+     * yang dipakai, yaitu expense (tanpa gaji/lembur/fee dan yang dibayar
+     * langsung dari rekening) ditambah nota advance yang tidak dibayar lewat
+     * transfer ke vendor. Kosong bila belum ada petty cash yang dicatat.
+     *
+     * @param  \Illuminate\Support\Collection<int, array>  $lines  dari spendLines
+     * @return array<int, array{label: string, received: float, expense: float, nota: float, difference: float}>
+     */
+    private function pettyCash(CarbonImmutable $to, int $months, \Illuminate\Support\Collection $lines): array
+    {
+        $first    = $to->startOfMonth()->subMonthsNoOverflow($months - 1);
+        $received = \App\Models\Transaction::where('type', 'out')->where('category', 'petty_cash')
+            ->whereBetween('transaction_date', [$first->toDateString(), $to->endOfMonth()->toDateString()])
+            ->get(['amount', 'transaction_date']);
+
+        if ($received->isEmpty()) {
+            return [];
+        }
+
+        $paidFromBank = \App\Models\Transaction::where('reference_type', 'expense')->pluck('reference_id')->flip();
+        $linkedNota   = \App\Services\BankStatement\MutationMatcher::linkedNotaIds();
+        $used         = $lines->filter(fn (array $line) => $line['type'] === 'expense'
+            ? ! in_array($line['category'], \App\Enums\FinanceCategory::payroll(), true) && ! isset($paidFromBank[$line['id']])
+            : ! isset($linkedNota[$line['id']]));
+
+        return collect(range($months - 1, 0))->map(function (int $back) use ($to, $received, $used) {
+            $month = $to->startOfMonth()->subMonthsNoOverflow($back);
+            $range = ReportPeriod::between($month, $month->endOfMonth());
+            $in    = (float) $received->filter(fn ($transaction) => $range->contains($transaction->transaction_date->toDateString()))->sum('amount');
+            $lines = $used->filter(fn (array $line) => $range->contains($line['date']));
+            $exp   = (float) $lines->where('type', 'expense')->sum('amount');
+            $nota  = (float) $lines->where('type', 'advance')->sum('amount');
+
+            return ['label' => $month->locale('id')->translatedFormat('M Y'), 'received' => $in, 'expense' => $exp, 'nota' => $nota, 'difference' => $in - $exp - $nota];
+        })->filter(fn (array $month) => $month['received'] > 0 || $month['expense'] > 0 || $month['nota'] > 0)->values()->all();
+    }
+
+    /**
      * Uang keluar per tanggal struk pada rentang itu, dari nota: satu baris per
      * expense (semua status kecuali ditolak, sebesar nominal notanya) dan satu
      * per item realisasi advance.
@@ -394,6 +433,7 @@ class AnalyticsDashboard extends Page
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'Ditolak'))
             ->get()
             ->map(fn (Expense $expense) => [
+                'id'       => $expense->id,
                 'type'     => 'expense',
                 'date'     => $expense->submission_date?->toDateString(),
                 'amount'   => (float) $expense->amount,
@@ -412,6 +452,7 @@ class AnalyticsDashboard extends Page
                 $advance = $item->realizasi->advance;
 
                 return [
+                    'id'       => $item->id,
                     'type'     => 'advance',
                     'date'     => ($item->receipt_date ?? $item->realizasi->created_at)?->toDateString(),
                     'amount'   => (float) $item->subtotal,
