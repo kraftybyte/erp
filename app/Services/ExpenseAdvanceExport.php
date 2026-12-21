@@ -125,7 +125,7 @@ class ExpenseAdvanceExport
             [$row['advance']->id, $this->advanceUrl($row['advance'])],
             $row['advance']->submission_date,
             $this->name($row['advance']->user),
-            $this->overview->projectLabel($row['advance']->project),
+            $row['advance']->projectLabel(),
             $row['advance']->category,
             $row['advance']->keterangan_advance,
             (float) $row['advance']->amount,
@@ -179,7 +179,7 @@ class ExpenseAdvanceExport
         $items = $batches->flatMap(fn (Realisasi $batch) => $batch->items->map(fn (RealisasiItem $item) => [
             [$batch->advance_id, $this->advanceUrl($advances[$batch->advance_id])],
             $this->name($advances[$batch->advance_id]->user),
-            $this->overview->projectLabel($advances[$batch->advance_id]->project),
+            $advances[$batch->advance_id]->projectLabel(),
             'Batch ' . $batch->batch_number,
             $batch->created_at,
             // Tanggal pembelian di struk/bukti bayar (dibaca AI), bisa jauh sebelum dicatat.

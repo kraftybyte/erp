@@ -100,6 +100,7 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Has
         'ktp',
         'file_npwp',
         'is_active',
+        'only_assigned_deals',
     ];
 
     /**
@@ -124,6 +125,7 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Has
         'push_enabled' => 'boolean',
         'telegram_linked_at' => 'datetime',
         'is_active' => 'boolean',
+        'only_assigned_deals' => 'boolean',
     ];
 
     /**
@@ -165,6 +167,63 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Has
     public function getFullNameAttribute() {
        return $this->firstname . ' ' . $this->lastname;
         }
+
+    /** Deal yang boleh dilihat bila only_assigned_deals dicentang (user sales). */
+    public function assignedDeals(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(Deal::class)->withTimestamps();
+    }
+
+    /**
+     * ID deal yang boleh dilihat di quotation, invoice, project, dan advance;
+     * null = tidak dibatasi. Dicentang tanpa deal = tidak melihat apa pun.
+     *
+     * @return array<int, int>|null
+     */
+    public function limitedDealIds(): ?array
+    {
+        if (! $this->only_assigned_deals) {
+            return null;
+        }
+
+        return $this->dealIdsCache ??= $this->assignedDeals()->pluck('deals.id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
+     * Boleh melihat data deal ini? Quotation/invoice lama yang belum punya
+     * deal_id dicocokkan lewat nama perusahaan deal yang dipilih.
+     */
+    public function canSeeDeal(?int $dealId, ?string $company = null): bool
+    {
+        $deals = $this->limitedDealIds();
+
+        return match (true) {
+            $deals === null  => true,
+            $dealId !== null => in_array($dealId, $deals, true),
+            default          => $company !== null && in_array($company, $this->limitedCompanies(), true),
+        };
+    }
+
+    /** Batasi query quotation/invoice ke deal yang dipilih (lihat canSeeDeal()). */
+    public function limitToDeals(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        $deals = $this->limitedDealIds();
+
+        return $deals === null ? $query : $query->where(fn ($q) => $q->whereIn('deal_id', $deals)
+            ->orWhere(fn ($q) => $q->whereNull('deal_id')->whereIn('nama_perusahaan', $this->limitedCompanies())));
+    }
+
+    /** @return array<int, string> */
+    private function limitedCompanies(): array
+    {
+        return $this->dealCompaniesCache ??= Deal::whereIn('id', $this->limitedDealIds() ?? [])->pluck('nama_perusahaan')->filter()->values()->all();
+    }
+
+    /** @var array<int, int>|null */
+    private ?array $dealIdsCache = null;
+
+    /** @var array<int, string>|null */
+    private ?array $dealCompaniesCache = null;
 
     public function isSuperAdmin(): bool
     {

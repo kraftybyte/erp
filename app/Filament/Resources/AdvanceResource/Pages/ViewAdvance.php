@@ -3,7 +3,6 @@
 namespace App\Filament\Resources\AdvanceResource\Pages;
 
 use App\Filament\Resources\AdvanceResource;
-use App\Helpers\ClientLabel;
 use App\Models\Advance;
 use App\Services\AdvanceParallel;
 use App\Services\RealisasiService;
@@ -27,7 +26,7 @@ class ViewAdvance extends ViewRecord
      */
     public function getSubheading(): ?string
     {
-        return $this->record->project ? ClientLabel::project($this->record->project) : 'Tanpa project';
+        return $this->record->projectLabel();
     }
 
     protected function getHeaderActions(): array
@@ -69,7 +68,7 @@ class ViewAdvance extends ViewRecord
             'remaining' => $paid - $realisasi,
             'progress'  => $shown ? $service->getProgressPercentage($record) : 0.0,
             'batches'   => $shown ? $service->batchesForDisplay($record) : [],
-            'project'   => $record->project ? ClientLabel::project($record->project) : null,
+            'project'   => $record->project ? $record->projectLabel() : null,
             'emptyText' => match (true) {
                 $record->status === Advance::STATUS_DISETUJUI && AdvanceParallel::allows($record) => 'Belum ada realisasi. Bayar paralel: struk pembelian bisa langsung dicatat lewat Kelola Realisasi, pembayarannya menyusul.',
                 ! $shown                                     => 'Realisasi bisa dicatat setelah advance dicairkan.',

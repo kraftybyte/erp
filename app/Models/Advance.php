@@ -43,6 +43,7 @@ class Advance extends Model
         'user_id',
         'submission_date',
         'project_id',
+        'nama_project',
         'keterangan_advance',
         'category',
         'amount',
@@ -101,6 +102,12 @@ class Advance extends Model
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class, 'project_id');
+    }
+
+    /** "PIC - PT | Project", ditambah sebutan project di lapangan bila diisi. */
+    public function projectLabel(): string
+    {
+        return \App\Helpers\ClientLabel::project($this->project) . (filled($this->nama_project) ? ' · ' . $this->nama_project : '');
     }
 
     public function itemAdvance()

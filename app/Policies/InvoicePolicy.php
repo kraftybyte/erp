@@ -26,7 +26,7 @@ class InvoicePolicy
      */
     public function view(User $user, Invoice $invoice): bool
     {
-        return $user->can('view_invoice');
+        return $user->can('view_invoice') && $user->canSeeDeal($invoice->deal_id, $invoice->nama_perusahaan);
     }
 
     /**

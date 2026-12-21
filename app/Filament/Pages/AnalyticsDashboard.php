@@ -440,7 +440,7 @@ class AnalyticsDashboard extends Page
             ->mapWithKeys(fn (Advance $advance) => [$advance->id => implode(' · ', [
                 '#' . $advance->id,
                 $advance->user?->fullName ?? 'Tanpa nama',
-                \App\Helpers\ClientLabel::project($advance->project),
+                $advance->projectLabel(),
                 Money::short($advance->amount),
                 $advance->submission_date?->format('d/m/Y') ?? '-',
             ])])

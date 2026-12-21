@@ -204,6 +204,14 @@ class ProjectResource extends Resource
         }
 
 
+    public static function getEloquentQuery(): Builder
+    {
+        // User sales: hanya deal yang dipilih di User Management.
+        $deals = auth()->user()?->limitedDealIds();
+
+        return $deals === null ? parent::getEloquentQuery() : parent::getEloquentQuery()->whereIn('deal_id', $deals);
+    }
+
     public static function table(Table $table): Table
     {
         return $table
