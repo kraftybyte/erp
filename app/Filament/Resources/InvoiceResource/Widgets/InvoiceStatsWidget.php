@@ -20,7 +20,9 @@ class InvoiceStatsWidget extends StatsOverviewWidget
 {
     protected function getStats(): array
     {
-        $sales = Invoice::query()
+        // User sales: angka dari deal yang dipilih untuknya saja, sama dengan tabelnya.
+        $base  = fn () => auth()->user()?->limitToDeals(Invoice::query()) ?? Invoice::query();
+        $sales = $base()
             ->where('type', 'sale')
             ->whereNull('deleted_at')
             ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn('status', FinanceOverview::INVOICE_CANCELLED));
@@ -37,7 +39,7 @@ class InvoiceStatsWidget extends StatsOverviewWidget
             ->sum('value');
 
         return [
-            Stat::make('Jumlah invoice', number_format(Invoice::query()->whereNull('deleted_at')->count(), 0, ',', '.'))
+            Stat::make('Jumlah invoice', number_format($base()->whereNull('deleted_at')->count(), 0, ',', '.'))
                 ->icon('heroicon-o-document-text'),
             Stat::make('Sudah dibayar', Money::rupiah((float) (clone $sales)->sum('paid') - $withheld))
                 ->description('Uang yang sudah diterima dari invoice penjualan')

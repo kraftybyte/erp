@@ -1169,7 +1169,9 @@ class InvoiceResource extends BaseInvoiceResource
     {
         // Kolom "Customer / PIC" membaca $record->deal dan tombol Project membaca
         // $record->projects; tanpa eager load di sini tiap baris memicu query sendiri.
-        return parent::getEloquentQuery()->with(['deal', 'parentInvoice', 'projects:id,invoice_id'])->withMax('payments', 'transaction_date');
+        $query = parent::getEloquentQuery()->with(['deal', 'parentInvoice', 'projects:id,invoice_id'])->withMax('payments', 'transaction_date');
+        // User sales: hanya deal yang dipilih di User Management.
+        return auth()->user()?->limitToDeals($query) ?? $query;
     }
 
     public static function table(
@@ -1884,6 +1886,8 @@ class InvoiceResource extends BaseInvoiceResource
 
     Tables\Actions\Action::make('exportInvoice')
         ->label('Export Invoice')
+        // Mengekspor semua invoice per tanggal, bukan hanya deal user sales.
+        ->hidden(fn () => auth()->user()?->limitedDealIds() !== null)
         ->icon('heroicon-o-arrow-down-tray')
 
         ->form([

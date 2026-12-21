@@ -24,6 +24,10 @@ class AdvancePolicy
         if ($this->isFinanceManager($user)) {
             return true;
         }
+        // User sales: advance dari deal yang dipilih untuknya, siapa pun pengajunya.
+        if ($user->limitedDealIds() !== null) {
+            return $user->can('view_advance') && $user->canSeeDeal($advance->project?->deal_id);
+        }
         return $user->id === $advance->user_id && $user->can('view_advance');
     }
 

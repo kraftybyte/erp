@@ -90,6 +90,11 @@ class AdvanceResource extends Resource
                     )
                     ->required(),
 
+                Forms\Components\TextInput::make('nama_project')
+                    ->label('Nama project (opsional)')
+                    ->maxLength(150)
+                    ->helperText('Isi kalau project ini punya sebutan sendiri, mis. "Booth Pameran JCC".'),
+
                 Forms\Components\Select::make('category')
                     ->label('Kategori')
                     ->options($categories)
@@ -137,6 +142,16 @@ class AdvanceResource extends Resource
         }
     }
 
+    public static function getEloquentQuery(): Builder
+    {
+        // User sales: hanya advance dari project di deal yang dipilih di User Management.
+        $deals = auth()->user()?->limitedDealIds();
+
+        return $deals === null
+            ? parent::getEloquentQuery()
+            : parent::getEloquentQuery()->whereIn('project_id', Project::whereIn('deal_id', $deals)->select('id'));
+    }
+
     public static function table(Table $table): Table
     {
         return $table
@@ -144,8 +159,9 @@ class AdvanceResource extends Resource
             /** @var User|null $currentUser */
             $currentUser = Auth::user();
 
-            // Pengelola keuangan (izin restore_advance, sama dengan AdvancePolicy) melihat semua data
-            if ($currentUser?->can('restore_advance')) {
+            // Pengelola keuangan (izin restore_advance, sama dengan AdvancePolicy) melihat semua data;
+            // user sales melihat advance deal-nya (dibatasi di getEloquentQuery()).
+            if ($currentUser?->can('restore_advance') || $currentUser?->limitedDealIds() !== null) {
                 return $query->with(['user', 'paidBy', 'project', 'project.deal', 'paymentAccount', 'realizasis.items']);
             }
 
@@ -177,7 +193,7 @@ class AdvanceResource extends Resource
                 Tables\Columns\TextColumn::make('project.nama_project')
                     ->label('Project')
                     ->state(fn (Advance $record) => $record->project ? (ClientLabel::projectParts($record->project)[0] ?? '-') : '-')
-                    ->description(fn (Advance $record) => $record->project ? ClientLabel::projectParts($record->project)[1] : null)
+                    ->description(fn (Advance $record) => implode(' · ', array_filter([$record->project ? ClientLabel::projectParts($record->project)[1] : null, $record->nama_project])) ?: null)
                     ->wrap()
                     ->extraAttributes(['style' => 'min-width: 12rem']),
 
@@ -250,6 +266,13 @@ class AdvanceResource extends Resource
                         'Siap Diselesaikan' => 'Siap Diselesaikan',
                         'Selesai' => 'Selesai',
                     ]),
+                // Export Excel mengikuti filter ini: satu project saja.
+                Tables\Filters\SelectFilter::make('project_id')
+                    ->label('Project')
+                    ->searchable()
+                    ->options(fn () => Project::with('deal')->whereIn('id', Advance::select('project_id'))->latest()->get()
+                        ->mapWithKeys(fn (Project $project) => [$project->id => ClientLabel::project($project)])
+                        ->all()),
                 Tables\Filters\SelectFilter::make('payment_account_id')
                     ->label('Rekening')
                     ->options(fn () => PaymentAccount::active()->get()->mapWithKeys(fn ($account) => [$account->id => $account->name])),

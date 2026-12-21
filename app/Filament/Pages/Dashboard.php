@@ -26,6 +26,11 @@ class Dashboard extends BaseDashboard
 
     public function getHeaderWidgets(): array
     {
+        // User sales (deal tertentu saja) tidak melihat pengumuman maupun agenda kantor.
+        if (auth()->user()?->limitedDealIds() !== null) {
+            return [];
+        }
+
         return [
             AnnouncementWidget::class,
         ];
@@ -33,6 +38,10 @@ class Dashboard extends BaseDashboard
 
     public function getFooterWidgets(): array
     {
+        if (auth()->user()?->limitedDealIds() !== null) {
+            return [];
+        }
+
         return [
             Calendar::class,
         ];
@@ -40,6 +49,10 @@ class Dashboard extends BaseDashboard
 
     public function getWidgets(): array
     {
+        if (auth()->user()?->limitedDealIds() !== null) {
+            return [];
+        }
+
         return [
             TaskTodayWidget::class,
             TaskWidget::class,

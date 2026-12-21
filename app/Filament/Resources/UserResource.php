@@ -3,6 +3,8 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\UserResource\Pages;
+use App\Helpers\ClientLabel;
+use App\Models\Deal;
 use App\Models\User;
 use App\Filament\Concerns\GuardsUserDeletion;
 use Closure;
@@ -172,6 +174,28 @@ class UserResource extends Resource
                                     ->preload()
                                     ->searchable()
                                     ->optionsLimit(5)
+                                    ->columnSpanFull(),
+
+                                // User sales: hanya melihat deal tertentu. Sama seperti role, hanya
+                                // pemegang izin update_role yang bisa mengubahnya (mematikannya membuka semua data).
+                                Forms\Components\Toggle::make('only_assigned_deals')
+                                    ->label('Hanya lihat deal tertentu')
+                                    ->helperText('Untuk user sales: quotation, invoice, project, dan advance yang terlihat hanya dari deal yang dipilih di bawah. Beri role "Sales Terbatas" supaya menu lain tidak muncul.')
+                                    ->disabled(fn () => ! auth()->user()?->can('update_role'))
+                                    ->live()
+                                    ->columnSpanFull(),
+
+                                Select::make('assignedDeals')
+                                    ->label('Deal yang boleh dilihat')
+                                    ->relationship('assignedDeals', 'nama_perusahaan', fn (Builder $query) => $query->with('project:id,deal_id,nama_project')->latest('deals.id'))
+                                    ->getOptionLabelFromRecordUsing(fn (Deal $record) => ClientLabel::of($record->nama_pic, $record->nama_perusahaan)
+                                        . ($record->project->isNotEmpty() ? ' — ' . $record->project->pluck('nama_project')->filter()->implode(', ') : ''))
+                                    ->searchable(['nama_perusahaan', 'nama_pic'])
+                                    ->multiple()
+                                    ->preload()
+                                    ->visible(fn (Forms\Get $get) => (bool) $get('only_assigned_deals'))
+                                    ->disabled(fn () => ! auth()->user()?->can('update_role'))
+                                    ->helperText('Kosong = user ini tidak melihat data apa pun.')
                                     ->columnSpanFull(),
                             ])
                     ])

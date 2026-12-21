@@ -401,6 +401,12 @@ class QuotationResource extends Resource
     /* =========================================================
      * TABLE
      * ========================================================= */
+    public static function getEloquentQuery(): Builder
+    {
+        // User sales: hanya deal yang dipilih di User Management.
+        return auth()->user()?->limitToDeals(parent::getEloquentQuery()) ?? parent::getEloquentQuery();
+    }
+
     public static function table(Table $table): Table
     {
         return $table

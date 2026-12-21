@@ -23,7 +23,7 @@ class QuotationPolicy
      */
     public function view(User $user, Quotation $quotation): bool
     {
-        return $user->can('view_quotation');
+        return $user->can('view_quotation') && $user->canSeeDeal($quotation->deal_id, $quotation->nama_perusahaan);
     }
 
     /**

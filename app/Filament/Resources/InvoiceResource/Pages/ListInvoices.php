@@ -16,6 +16,14 @@ class ListInvoices extends BaseListInvoices
         FilamentInvoices::loadTypes();
     }
 
+    protected function getHeaderActions(): array
+    {
+        // Pengaturan status invoice tidak untuk user sales (deal tertentu saja).
+        return collect(parent::getHeaderActions())
+            ->each(fn ($action) => $action->getName() === 'setting' ? $action->hidden(fn () => auth()->user()?->limitedDealIds() !== null) : null)
+            ->all();
+    }
+
     protected function getHeaderWidgets(): array
     {
         return [

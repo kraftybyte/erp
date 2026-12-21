@@ -132,6 +132,27 @@ class ExpenseAdvanceExportTest extends TestCase
         $this->assertEquals([2, 1_700_000, 1_000_000, 400_000, 0, 600_000], $summary['Per project (tanpa yang ditolak)']['PT Export | Booth Export']);
     }
 
+    public function test_export_advance_satu_project_dengan_nama_project(): void
+    {
+        $mine = $this->advance(Advance::STATUS_PENDING, 500_000);
+        $mine->update(['nama_project' => 'Booth Pameran JCC']);
+        $other = Project::create(['nama_project' => 'Neon Lain', 'nama_perusahaan' => 'PT Lain', 'status' => 'in_progress']);
+        $this->advance(Advance::STATUS_PENDING, 900_000)->update(['project_id' => $other->id]);
+
+        $book  = $this->download(
+            Livewire::test(ListAdvances::class)
+                ->filterTable('submission_date', ['from' => self::DAY, 'until' => self::DAY])
+                ->filterTable('project_id', $this->project->id),
+            'Advance'
+        );
+        $sheet = $book->getSheetByName('Advance');
+        $rows  = $this->rowsById($sheet, 1);
+
+        $this->assertSame([$mine->id], array_keys($rows), 'Hanya advance project yang dipilih.');
+        $this->assertStringContainsString('Project: PT Export | Booth Export', $sheet->getCell('A2')->getValue());
+        $this->assertSame('PT Export | Booth Export · Booth Pameran JCC', $sheet->getCell("D{$rows[$mine->id]}")->getValue());
+    }
+
     private function download(Testable $component, string $name): Spreadsheet
     {
         $component->callAction('export')->assertFileDownloaded($name . ' ' . now()->format('Y-m-d') . '.xlsx');
