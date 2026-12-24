@@ -29,7 +29,10 @@ class Leads extends Model
     /** Email tidak wajib: kosong disimpan sebagai "-", dari form, convert, import, maupun otomatis. */
     protected static function booted(): void
     {
-        static::saving(fn (self $record) => $record->email = filled($record->email) ? trim($record->email) : '-');
+        // Tanpa nilai balik: nilai balik menghentikan listener saving lainnya.
+        static::saving(function (self $record): void {
+            $record->email = filled($record->email) ? trim($record->email) : '-';
+        });
     }
 
     public function product()
