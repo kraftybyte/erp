@@ -33,7 +33,8 @@ class AdvanceParallel
     public static function enabled(): bool
     {
         try {
-            return (bool) app(GeneralSettings::class)->advance_parallel_payment;
+            // Nota memotong Kas Kecil = advance tidak dibayar di depan, hanya plafon.
+            return app(GeneralSettings::class)->advance_parallel_payment || KasKecil::enabled();
         } catch (MissingSettings) {
             return false; // Setting belum dimigrasi: alur lama (bayar di depan).
         }

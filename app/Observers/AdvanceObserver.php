@@ -37,6 +37,17 @@ class AdvanceObserver
         app(\App\Services\Telegram\ManagementAlerts::class)->newSubmission($advance);
     }
 
+    /** Advance dihapus: potongan notanya kembali ke Kas Kecil; dipulihkan: dipotong lagi. */
+    public function deleting(Advance $advance): void
+    {
+        \App\Services\KasKecil::syncAdvance($advance, release: true);
+    }
+
+    public function restored(Advance $advance): void
+    {
+        \App\Services\KasKecil::syncAdvance($advance);
+    }
+
     public function updated(Advance $advance): void
     {
         $user = $advance->user;

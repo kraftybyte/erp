@@ -84,6 +84,9 @@ class GeneralSettings extends Settings
     // Foto nota/struk dirapikan seperti hasil scan (potong, luruskan, putihkan). Mati: disimpan apa adanya.
     public mixed $receipt_enhance = true;
 
+    // Nota (realisasi advance dan expense) langsung memotong Kas Kecil (App\Services\KasKecil).
+    public mixed $kas_kecil_nota = false;
+
     // Slip gaji bulanan (Settings → General → Gaji)
     public mixed $payroll_auto_generate = false;
     public mixed $payroll_generate_day = 25;

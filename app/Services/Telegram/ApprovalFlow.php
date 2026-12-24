@@ -324,7 +324,7 @@ class ApprovalFlow
         }
 
         $this->telegram->sendMessage($chatId, match ($action) {
-            'over'   => "✅ Kelebihan advance #{$id} disetujui. Realisasi berikutnya tidak tertahan lagi, dan advance bisa diselesaikan.",
+            'over'   => "✅ Kelebihan advance #{$id} disetujui. Realisasi yang tertahan bisa dilanjutkan, dan advance bisa diselesaikan.",
             'finish' => "🏁 Advance #{$id} selesai. Pengaju sudah diberi tahu.",
             'return' => "💰 Pengembalian sisa advance #{$id} dicatat dan advance selesai.",
         });

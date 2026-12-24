@@ -76,7 +76,7 @@
     .rl-form-item { border-radius: .75rem; padding: .875rem; background: rgba(var(--gray-950), .03); }
     .dark .rl-form-item { background: rgba(255, 255, 255, .04); }
     /* Form item: nama selebar penuh, lalu tanggal struk · qty · harga satu baris. */
-    .rl-form-grid { display: grid; grid-template-columns: 11rem 5.5rem minmax(0, 1fr); gap: .75rem; align-items: end; }
+    .rl-form-grid { display: grid; grid-template-columns: 10rem 8rem 5rem minmax(0, 1fr); gap: .75rem; align-items: end; }
     .rl-form-grid .span-all { grid-column: 1 / -1; }
     .rl-form-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .625rem; font-size: .8125rem; font-weight: 600; color: rgb(var(--gray-700)); }
     .rl-form-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .75rem; margin-top: .75rem; font-size: .8125rem; color: rgb(var(--gray-500)); }
@@ -125,7 +125,6 @@
         .rl-item { grid-template-columns: minmax(0, 1fr) auto; }
         .rl-item .qty, .rl-item .price { display: none; }
         .rl-item .qty-mobile { display: block; margin-top: .125rem; color: rgb(var(--gray-500)); }
-        .rl-form-grid { grid-template-columns: minmax(0, 1fr) 5rem; }
-        .rl-form-grid .span-mobile { grid-column: 1 / -1; }
+        .rl-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 </style>

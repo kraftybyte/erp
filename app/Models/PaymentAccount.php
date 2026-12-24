@@ -41,7 +41,8 @@ class PaymentAccount extends Model
 
         static::creating(function ($account) {
             // Set initial balance to current_balance if empty
-            if (empty($account->current_balance)) {
+            // (float): cast decimal membuat 0 menjadi "0.00", yang tidak dianggap kosong.
+            if ((float) $account->current_balance === 0.0) {
                 $account->current_balance = $account->initial_balance ?? 0;
             }
         });

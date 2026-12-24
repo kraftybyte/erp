@@ -49,7 +49,7 @@ class ChangePaymentDateAction
                         ->label('Pembayaran')
                         ->options($options)
                         ->default($only)
-                        ->helperText($options === [] ? 'Pembayaran dari mutasi rekening mengikuti tanggal bank.' : null)
+                        ->helperText($options === [] ? 'Pembayaran dari mutasi rekening mengikuti tanggal bank; nota dari Kas Kecil mengikuti tanggal struknya.' : null)
                         ->required()
                         ->live()
                         ->afterStateUpdated(fn ($state, Forms\Set $set) => $set('date', PaymentDate::payments($record)->whereKey($state)->first()?->transaction_date?->toDateString())),
