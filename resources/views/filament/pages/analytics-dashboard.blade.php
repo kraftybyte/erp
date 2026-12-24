@@ -1275,7 +1275,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-banknotes class="stat-icon" />
-                            Pendapatan (semua)
+                            Pendapatan diterima (semua)
                         </span>
 
                         <span class="stat-mini-value text-success">
@@ -1749,7 +1749,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-banknotes class="stat-icon" />
-                            Total Revenue
+                            Pendapatan diterima (semua)
                         </span>
 
                         <span class="stat-mini-value text-success">
@@ -1767,7 +1767,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-calendar class="stat-icon" />
-                            This Month
+                            Diterima bulan ini
                         </span>
 
                         <span class="stat-mini-value">
@@ -1785,7 +1785,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-clock class="stat-icon" />
-                            Pending
+                            Belum dibayar
                         </span>
 
                         <span class="stat-mini-value text-warning">
@@ -1809,7 +1809,7 @@ $rgba = function ($hex, $opacity) {
 
                         <span class="stat-mini-label">
                             <x-heroicon-o-exclamation-triangle class="stat-icon" />
-                            Overdue
+                            Lewat jatuh tempo
                         </span>
 
                         <span class="stat-mini-value text-danger">
@@ -1861,6 +1861,19 @@ $rgba = function ($hex, $opacity) {
 
                             </div>
 
+
+                            <div class="mini-stat">
+                                <span class="mini-stat-label">
+                                    <x-heroicon-o-banknotes class="stat-icon" />
+                                    Partial
+                                </span>
+                                <span class="mini-stat-value text-warning">
+                                    {{ $data['distribution']->partial_count }}
+                                    <small style="color:var(--an-muted);">
+                                        (Rp {{ number_format($data['distribution']->partial, 0, ',', '.') }})
+                                    </small>
+                                </span>
+                            </div>
 
                             <div class="mini-stat">
 
@@ -1987,6 +2000,11 @@ $rgba = function ($hex, $opacity) {
                                                         </span>
                                                         @break
 
+                                                    @case('partial')
+                                                        <span class="badge badge-warning">
+                                                            Partial
+                                                        </span>
+                                                        @break
                                                     @case('pending')
                                                         <span class="badge badge-warning">
                                                             Pending

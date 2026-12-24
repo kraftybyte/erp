@@ -6,6 +6,8 @@ use App\Models\PaymentAccount;
 use App\Models\Transaction;
 use App\Models\Expense;
 use App\Models\Advance;
+use App\Services\MoneyFlow;
+use App\Services\ReportPeriod;
 use App\Settings\GeneralSettings;
 use Filament\Pages\Page;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
@@ -106,50 +108,29 @@ class PaymentDashboard extends Page
         $startOfMonth = Carbon::now()->startOfMonth();
         $endOfMonth = Carbon::now()->endOfMonth();
 
-        // Total pemasukan dari Transaction (type = 'in')
-        $this->totalInThisMonth = (float) Transaction::whereBetween('transaction_date', [$startOfMonth, $endOfMonth])
-            ->where('type', 'in')
-            ->sum('amount');
-
-        // Total pengeluaran dari Expense + Advance model (bukan Transaction)
-        // Hitung semua expense (tanpa filter status)
-        $totalExpense = (float) Expense::whereBetween('submission_date', [$startOfMonth, $endOfMonth])
-            ->sum('amount');
-        $totalAdvance = (float) Advance::whereBetween('submission_date', [$startOfMonth, $endOfMonth])
-            ->sum('amount');
-        $this->totalOutThisMonth = $totalExpense + $totalAdvance;
+        // Satu aturan dengan Analytics: masuk menurut tanggal bayar, keluar dari nota menurut tanggal struk.
+        $month = ReportPeriod::between($startOfMonth, $endOfMonth);
+        $this->totalInThisMonth  = (float) MoneyFlow::inLines($month)->sum('amount');
+        $this->totalOutThisMonth = (float) MoneyFlow::outLines($month)->sum('amount');
 
         // Pending counts
         $this->pendingExpense = Expense::whereIn('status', ['Pending', 'Disetujui'])->count();
         $this->pendingAdvance = Advance::whereIn('status', ['Pending', 'Disetujui'])->count();
         $this->pendingPayments = $this->pendingExpense + $this->pendingAdvance;
 
-        // Monthly stats (last 6 months) - juga dari Expense model
-        $this->monthlyStats = collect();
-        for ($i = 5; $i >= 0; $i--) {
-            $month = Carbon::now()->subMonthsNoOverflow($i);
-            $start = $month->copy()->startOfMonth();
-            $end = $month->copy()->endOfMonth();
+        // 6 bulan terakhir, aturan yang sama.
+        $first   = Carbon::now()->subMonthsNoOverflow(5)->startOfMonth();
+        $range   = ReportPeriod::between($first, $endOfMonth);
+        $inLines = MoneyFlow::inLines($range);
+        $out     = MoneyFlow::outLines($range);
+        $this->monthlyStats = collect(range(5, 0))->map(function (int $back) use ($inLines, $out) {
+            $month = Carbon::now()->subMonthsNoOverflow($back);
+            $range = ReportPeriod::between($month->copy()->startOfMonth(), $month->copy()->endOfMonth());
+            $in    = (float) $inLines->filter(fn (array $line) => $range->contains($line['date']))->sum('amount');
+            $spent = (float) $out->filter(fn (array $line) => $range->contains($line['date']))->sum('amount');
 
-            // Pemasukan dari Transaction
-            $in = (float) Transaction::whereBetween('transaction_date', [$start, $end])
-                ->where('type', 'in')
-                ->sum('amount');
-
-            // Pengeluaran dari Expense + Advance (semua status)
-            $outExpense = (float) Expense::whereBetween('submission_date', [$start, $end])
-                ->sum('amount');
-            $outAdvance = (float) Advance::whereBetween('submission_date', [$start, $end])
-                ->sum('amount');
-            $out = $outExpense + $outAdvance;
-
-            $this->monthlyStats->push([
-                'month' => $month->format('M Y'),
-                'in' => $in,
-                'out' => $out,
-                'net' => $in - $out,
-            ]);
-        }
+            return ['month' => $month->format('M Y'), 'in' => $in, 'out' => $spent, 'net' => $in - $spent];
+        });
 
         // Recent expenses & advances
         $this->recentExpenses = Expense::with(['user', 'project'])

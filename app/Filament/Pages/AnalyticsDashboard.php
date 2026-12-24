@@ -15,6 +15,7 @@ use App\Models\Task;
 use App\Models\Transaction;
 use App\Helpers\Money;
 use App\Services\FinanceOverview;
+use App\Services\MoneyFlow;
 use App\Services\ReportPeriod;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -121,10 +122,7 @@ class AnalyticsDashboard extends Page
         $startOfMonth = Carbon::now()->startOfMonth();
         $startOfYear = Carbon::now()->startOfYear();
 
-        // Nilai invoice = yang ditagih (DP sebesar DP-nya, pelunasan sisa setelah DP).
-        $invoices = $this->invoices();
-        $paid     = $invoices->where('status', 'paid');
-        $pending  = $invoices->where('status', 'pending');
+        $unpaid = $this->unpaid($this->invoices());
 
         // Cache leads counts
         $totalLeads = Leads::count();
@@ -147,21 +145,19 @@ class AnalyticsDashboard extends Page
                 'period' => Deal::whereBetween('created_at', [$startDate, $endDate])->count(),
             ],
 
-            // Revenue
+            // Pendapatan = uang yang diterima dari invoice, menurut tanggal bayar (termasuk bayar sebagian).
             'revenue' => [
-                'all_time' => $this->billed($paid),
-                'year_to_date' => $this->billed($this->between($paid, 'date', $startOfYear, now())),
-                'period' => $this->billed($this->between($paid, 'date', $startDate, $endDate)),
-                'pending' => $this->billed($pending),
-                'pending_count' => $pending->count(),
+                'all_time' => $this->received(ReportPeriod::all()),
+                'year_to_date' => $this->received(ReportPeriod::between($startOfYear, now())),
+                'period' => $this->received(ReportPeriod::between($startDate, $endDate)),
+                'pending' => (float) $unpaid->sum(fn (Invoice $invoice) => FinanceOverview::invoiceUnpaid($invoice)),
+                'pending_count' => $unpaid->count(),
             ],
 
             // Expenses
             'expenses' => [
                 // Nota expense semua waktu, tanpa yang ditolak (sama dengan uang keluar).
                 'all_time' => Expense::where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'Ditolak'))->sum('amount'),
-                'year_to_date' => Expense::whereBetween('submission_date', [$startOfYear, now()])->sum('amount'),
-                'period' => Expense::whereBetween('submission_date', [$startDate, $endDate])->sum('amount'),
                 'pending' => Expense::where('status', 'Pending')->sum('amount'),
                 'pending_count' => Expense::where('status', 'Pending')->count(),
             ],
@@ -170,8 +166,6 @@ class AnalyticsDashboard extends Page
             'advances' => [
                 // Nota realisasi advance semua waktu, bukan uang advance yang dicairkan.
                 'all_time' => (float) RealisasiItem::whereHas('realizasi.advance', fn ($query) => $query->where('status', '!=', Advance::STATUS_DITOLAK))->sum('subtotal'),
-                'year_to_date' => Advance::whereBetween('submission_date', [$startOfYear, now()])->sum('amount'),
-                'period' => Advance::whereBetween('submission_date', [$startDate, $endDate])->sum('amount'),
                 'pending' => Advance::where('status', 'Pending')->sum('amount'),
                 'pending_count' => Advance::where('status', 'Pending')->count(),
                 'recent' => Advance::with('user')
@@ -186,8 +180,8 @@ class AnalyticsDashboard extends Page
                 'total' => PaymentAccount::active()->get()->sum(fn($a) => $a->getAvailableBalance()),
                 'accounts' => PaymentAccount::active()->count(),
                 // Sama dengan tab Advance & Expense: masuk menurut tanggal bayar, keluar menurut nota.
-                'monthly_in' => (float) $this->moneyInLines(ReportPeriod::between($startOfMonth, now()))->sum('amount'),
-                'monthly_out' => (float) $this->spendLines(ReportPeriod::between($startOfMonth, now()))->sum('amount'),
+                'monthly_in' => (float) MoneyFlow::inLines(ReportPeriod::between($startOfMonth, now()))->sum('amount'),
+                'monthly_out' => (float) MoneyFlow::outLines(ReportPeriod::between($startOfMonth, now()))->sum('amount'),
             ],
 
             // Tasks
@@ -228,19 +222,20 @@ class AnalyticsDashboard extends Page
         $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
         $now = Carbon::now();
 
-        // Invoice stats. Nilai invoice = yang ditagih (DP sebesar DP-nya, pelunasan sisa setelah DP).
+        // Pendapatan = uang diterima menurut tanggal bayar; belum dibayar = sisa tagihan
+        // (sama dengan ringkasan di daftar invoice). Nilai invoice = yang ditagih.
         $invoices = $this->invoices();
-        $paid     = $invoices->where('status', 'paid');
-        $pending  = $invoices->where('status', 'pending');
-        $overdue  = $pending->filter(fn (Invoice $invoice) => $invoice->due_date && Carbon::parse($invoice->due_date)->lt($now->copy()->startOfDay()));
+        $unpaid   = $this->unpaid($invoices);
+        $overdue  = $unpaid->filter(fn (Invoice $invoice) => $invoice->due_date && Carbon::parse($invoice->due_date)->lt($now->copy()->startOfDay()));
+        $left     = fn ($group) => (float) $group->sum(fn (Invoice $invoice) => FinanceOverview::invoiceUnpaid($invoice));
 
         $stats = (object) [
-            'total_revenue'         => $this->billed($paid),
-            'current_month_revenue' => $this->billed($this->between($paid, 'created_at', $now->copy()->startOfMonth(), $now->copy()->endOfMonth())),
-            'pending_count'         => $pending->count(),
-            'pending_total'         => $this->billed($pending),
+            'total_revenue'         => $this->received(ReportPeriod::all()),
+            'current_month_revenue' => $this->received(ReportPeriod::between($now->copy()->startOfMonth(), $now)),
+            'pending_count'         => $unpaid->count(),
+            'pending_total'         => $left($unpaid),
             'overdue_count'         => $overdue->count(),
-            'overdue_total'         => $this->billed($overdue),
+            'overdue_total'         => $left($overdue),
         ];
 
         // Recent invoices
@@ -249,21 +244,10 @@ class AnalyticsDashboard extends Page
             ->limit(20)
             ->get();
 
-        // Monthly trend (last 12 months)
-        $monthlyTrend = [];
-        for ($i = 11; $i >= 0; $i--) {
-            $month = Carbon::now()->subMonthsNoOverflow($i);
-            $monthlyTrend[] = [
-                'month' => $month->format('M Y'),
-                'paid' => $this->billed($this->between($paid, 'created_at', $month->copy()->startOfMonth(), $month->copy()->endOfMonth())),
-                'pending' => $this->billed($this->between($pending, 'created_at', $month->copy()->startOfMonth(), $month->copy()->endOfMonth())),
-            ];
-        }
-
         // Status distribution
         $distribution = (object) [];
 
-        foreach (['paid', 'pending', 'cancelled', 'draft'] as $status) {
+        foreach (['paid', 'partial', 'pending', 'cancelled', 'draft'] as $status) {
             $group = $invoices->where('status', $status);
             $distribution->{$status} = $this->billed($group);
             $distribution->{"{$status}_count"} = $group->count();
@@ -272,7 +256,6 @@ class AnalyticsDashboard extends Page
         return [
             'stats' => $stats,
             'recent' => $recentInvoices,
-            'trend' => $monthlyTrend,
             'distribution' => $distribution,
         ];
     }
@@ -297,9 +280,21 @@ class AnalyticsDashboard extends Page
         return round((float) $invoices->sum(fn (Invoice $invoice) => $invoice->amountDue()), 2);
     }
 
-    private function between(\Illuminate\Support\Collection $invoices, string $field, Carbon $from, Carbon $to): \Illuminate\Support\Collection
+    /** Uang yang diterima dari invoice pada rentang itu, menurut tanggal bayar. */
+    private function received(ReportPeriod $range): float
     {
-        return $invoices->filter(fn (Invoice $invoice) => $invoice->{$field} && Carbon::parse($invoice->{$field})->between($from, $to));
+        return round((float) $range->apply(Transaction::query(), 'transaction_date')
+            ->where('type', Transaction::TYPE_IN)
+            ->where('reference_type', Transaction::REFERENCE_INVOICE)
+            ->sum('amount'), 2);
+    }
+
+    /** Invoice penjualan yang masih ada sisa tagihannya (termasuk draft dan bayar sebagian). */
+    private function unpaid(\Illuminate\Support\Collection $invoices): \Illuminate\Support\Collection
+    {
+        return $invoices->filter(fn (Invoice $invoice) => $invoice->type === 'sale'
+            && ! in_array(strtolower((string) $invoice->status), FinanceOverview::INVOICE_CANCELLED, true)
+            && FinanceOverview::invoiceUnpaid($invoice) > 0);
     }
 
     // ============================================
@@ -314,7 +309,7 @@ class AnalyticsDashboard extends Page
      * tanggal batch-nya diunggah). Pencairan uang advance dan status bayar tidak
      * dipakai: advance bisa dibayar sambil jalan. Termasuk yang masih Pending;
      * yang ditolak tidak. Uang masuk = transaksi masuk rekening menurut tanggal
-     * bayar (moneyInLines()).
+     * bayar (MoneyFlow::inLines()).
      */
     public function getSpendingReport(): array
     {
@@ -327,8 +322,8 @@ class AnalyticsDashboard extends Page
         $months = min(max(($to->year - $from->year) * 12 + $to->month - $from->month + 1, 6), 12);
 
         $range    = ReportPeriod::between(min($from, $to->startOfMonth()->subMonthsNoOverflow($months - 1)), $to);
-        $lines    = $this->spendLines($range);
-        $inLines  = $this->moneyInLines($range);
+        $lines    = MoneyFlow::outLines($range);
+        $inLines  = MoneyFlow::inLines($range);
         $current  = $lines->filter(fn (array $line) => $period->contains($line['date']))->values();
         $expense  = (float) $current->where('type', 'expense')->sum('amount');
         $advance  = (float) $current->where('type', 'advance')->sum('amount');
@@ -388,7 +383,7 @@ class AnalyticsDashboard extends Page
      * langsung dari rekening) ditambah nota advance yang tidak dibayar lewat
      * transfer ke vendor. Kosong bila belum ada petty cash yang dicatat.
      *
-     * @param  \Illuminate\Support\Collection<int, array>  $lines  dari spendLines
+     * @param  \Illuminate\Support\Collection<int, array>  $lines  dari MoneyFlow::outLines
      * @return array<int, array{label: string, received: float, expense: float, nota: float, difference: float}>
      */
     private function pettyCash(CarbonImmutable $to, int $months, \Illuminate\Support\Collection $lines): array
@@ -418,52 +413,6 @@ class AnalyticsDashboard extends Page
 
             return ['label' => $month->locale('id')->translatedFormat('M Y'), 'received' => $in, 'expense' => $exp, 'nota' => $nota, 'difference' => $in - $exp - $nota];
         })->filter(fn (array $month) => $month['received'] > 0 || $month['expense'] > 0 || $month['nota'] > 0)->values()->all();
-    }
-
-    /**
-     * Uang keluar per tanggal struk pada rentang itu, dari nota: satu baris per
-     * expense (semua status kecuali ditolak, sebesar nominal notanya) dan satu
-     * per item realisasi advance.
-     *
-     * @return \Illuminate\Support\Collection<int, array{type: string, date: ?string, amount: float, category: string, project: string, person: string, items: array}>
-     */
-    private function spendLines(ReportPeriod $range): \Illuminate\Support\Collection
-    {
-        $expenses = $range->apply(Expense::with('user', 'project.deal', 'itemExpenses'), 'submission_date')
-            ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'Ditolak'))
-            ->get()
-            ->map(fn (Expense $expense) => [
-                'id'       => $expense->id,
-                'type'     => 'expense',
-                'date'     => $expense->submission_date?->toDateString(),
-                'amount'   => (float) $expense->amount,
-                'category' => $expense->category ?: 'Tanpa kategori',
-                'project'  => \App\Helpers\ClientLabel::project($expense->project),
-                'person'   => $expense->user?->fullName ?? 'Tanpa nama',
-                'items'    => $expense->itemExpenses->map(fn ($item) => ['label' => (string) $item->name, 'amount' => (float) $item->quantity * (float) $item->price])->all(),
-            ]);
-
-        $realisasi = RealisasiItem::with('realizasi.advance.user', 'realizasi.advance.project.deal')
-            ->whereHas('realizasi.advance', fn ($query) => $query->where('status', '!=', Advance::STATUS_DITOLAK))
-            ->where(fn ($query) => $range->apply($query, 'receipt_date')
-                ->orWhere(fn ($query) => $query->whereNull('receipt_date')->whereHas('realizasi', fn ($batch) => $range->apply($batch, 'created_at'))))
-            ->get()
-            ->map(function (RealisasiItem $item) {
-                $advance = $item->realizasi->advance;
-
-                return [
-                    'id'       => $item->id,
-                    'type'     => 'advance',
-                    'date'     => ($item->receipt_date ?? $item->realizasi->created_at)?->toDateString(),
-                    'amount'   => (float) $item->subtotal,
-                    'category' => $advance->category ?: 'Tanpa kategori',
-                    'project'  => \App\Helpers\ClientLabel::project($advance->project),
-                    'person'   => $advance->user?->fullName ?? 'Tanpa nama',
-                    'items'    => [['label' => (string) $item->name, 'amount' => (float) $item->subtotal]],
-                ];
-            });
-
-        return $expenses->concat($realisasi)->values();
     }
 
     /**
@@ -531,26 +480,6 @@ class AnalyticsDashboard extends Page
             ],
             'items'   => $items,
         ];
-    }
-
-    /**
-     * Uang masuk per tanggal bayar pada rentang itu: transaksi masuk rekening
-     * (pembayaran klien, setoran, bunga), kecuali sisa advance yang dikembalikan:
-     * uang keluar dihitung dari nota, jadi sisa advance bukan pemasukan.
-     *
-     * @return \Illuminate\Support\Collection<int, array{date: ?string, amount: float, client: bool}>
-     */
-    private function moneyInLines(ReportPeriod $range): \Illuminate\Support\Collection
-    {
-        return $range->apply(Transaction::query(), 'transaction_date')
-            ->where('type', 'in')
-            ->where(fn ($query) => $query->whereNull('reference_type')->orWhere('reference_type', '!=', 'advance_return'))
-            ->get(['transaction_date', 'amount', 'reference_type'])
-            ->map(fn (Transaction $transaction) => [
-                'date'   => $transaction->transaction_date?->toDateString(),
-                'amount' => (float) $transaction->amount,
-                'client' => $transaction->reference_type === 'invoice',
-            ]);
     }
 
     /**

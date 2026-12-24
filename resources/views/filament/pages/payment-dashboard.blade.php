@@ -752,7 +752,7 @@
                     </p>
 
                     <p class="text-gray-400 text-[11px] mt-2">
-                        Bulan ini
+                        Bulan ini, dari nota
                     </p>
                 </div>
 
