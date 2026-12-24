@@ -228,12 +228,18 @@
                                 </x-filament::input.wrapper>
                             </div>
                             <div>
+                                <label class="rl-label" for="item-time-{{ $index }}">Jam</label>
+                                <x-filament::input.wrapper>
+                                    <x-filament::input id="item-time-{{ $index }}" type="time" wire:model="batchItems.{{ $index }}.receipt_time" />
+                                </x-filament::input.wrapper>
+                            </div>
+                            <div>
                                 <label class="rl-label" for="item-qty-{{ $index }}">Qty</label>
                                 <x-filament::input.wrapper>
                                     <x-filament::input id="item-qty-{{ $index }}" type="number" min="1" inputmode="numeric" wire:model.live.debounce.400ms="batchItems.{{ $index }}.quantity" :disabled="(bool) $editingBatchId" />
                                 </x-filament::input.wrapper>
                             </div>
-                            <div class="span-mobile">
+                            <div>
                                 <label class="rl-label" for="item-price-{{ $index }}">Harga satuan</label>
                                 <x-filament::input.wrapper prefix="Rp">
                                     <x-filament::input id="item-price-{{ $index }}" type="number" min="0" inputmode="numeric" placeholder="0" wire:model.live.debounce.400ms="batchItems.{{ $index }}.price" :disabled="(bool) $editingBatchId" />
@@ -258,6 +264,21 @@
                     <strong>{{ $rp($batchTotal) }}</strong>
                 </div>
             </div>
+
+            @if($boxOptions)
+                <div>
+                    <label class="rl-label" for="batch-box">Dibayar dari</label>
+                    <x-filament::input.wrapper>
+                        <x-filament::input.select id="batch-box" wire:model="batchBox">
+                            <option value="">Transfer langsung dari rekening bank</option>
+                            @foreach($boxOptions as $id => $name)
+                                <option value="{{ $id }}">{{ $name }}</option>
+                            @endforeach
+                        </x-filament::input.select>
+                    </x-filament::input.wrapper>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">Kas Kecil langsung dipotong pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui.</p>
+                </div>
+            @endif
 
             <div>
                 <label class="rl-label" for="batch-notes">Catatan (opsional)</label>

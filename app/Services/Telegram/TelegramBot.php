@@ -12,6 +12,7 @@ use App\Models\ItemAdvance;
 use App\Models\Project;
 use App\Models\User;
 use App\Services\AutoApproval;
+use App\Services\KasKecil;
 use App\Services\GeminiService;
 use App\Services\Payroll;
 use App\Services\RealisasiService;
@@ -509,6 +510,7 @@ class TelegramBot
         $draft->attachment['items']  = $read['items'];
         $draft->attachment['shop']   = $read['name'];
         $draft->attachment['date']   = $read['date'];
+        $draft->attachment['time']   = $read['time'] ?? null;
         $draft->attachment['foreign'] = $read['foreign'] ?? null;
         $draft->attachment['rotation'] = $read['rotation'] ?? 0;
         $draft->attachment['ai']     = true;
@@ -709,6 +711,7 @@ class TelegramBot
                     $draft->receipts[$index]['items']  = $read['items'];
                     $draft->receipts[$index]['shop']   = $read['name'];
                     $draft->receipts[$index]['date']   = $read['date'];
+                    $draft->receipts[$index]['time']   = $read['time'] ?? null;
                     $draft->receipts[$index]['foreign'] = $read['foreign'] ?? null;
                     $draft->receipts[$index]['rotation'] = $read['rotation'] ?? 0;
                     $this->markSimilar($draft->receipts[$index], $data);
@@ -1848,6 +1851,7 @@ class TelegramBot
                 'price'       => $receipt['amount'],
                 // Tanggal pembelian di struk (AI), atau tanggal draft bila tidak terbaca.
                 'receipt_date' => $receipt['date'] ?? $draft->date,
+                'receipt_time' => $receipt['time'] ?? null,
                 'files'       => [$fileRow($files[$index])],
             ])->all()
             : [[
@@ -1856,6 +1860,7 @@ class TelegramBot
                 'quantity'    => 1,
                 'price'       => $draft->amount,
                 'receipt_date' => $draft->date,
+                'receipt_time' => $draft->attachment['time'] ?? null,
                 'files'       => $files ? [$fileRow($files[0])] : [],
             ]];
 
@@ -2172,7 +2177,12 @@ class TelegramBot
                         continue;
                     }
 
-                    $expense = Expense::create($attributes + ['keterangan_expense' => $entry['description'], 'status' => ExpenseStatus::Pending->value]);
+                    $expense = Expense::create($attributes + [
+                        'keterangan_expense' => $entry['description'],
+                        'status'             => ExpenseStatus::Pending->value,
+                        'receipt_time'       => $draft->isMulti() ? null : ($draft->attachment['time'] ?? null),
+                        'kas_kecil_id'       => KasKecil::defaultFor($user, $draft->category)?->id,
+                    ]);
 
                     // Tombol "Upload Invoice Pembelian" di ERP — yang juga mengisi item
                     // pembelian — hilang begitu lampiran ada, jadi itemnya dibuat di sini:
@@ -2215,9 +2225,11 @@ class TelegramBot
         $link    = url(count($records) === 1 ? "/admin/{$path}/{$records[0]->id}" : "/admin/{$path}");
         $buttons = str_starts_with($link, 'https://') ? [[['text' => 'Lihat di ERP', 'url' => $link]]] : [];
 
-        $next = collect($records)->every(fn ($record) => AutoApproval::wasApplied($record))
+        $next = collect($records)->every(fn ($record) => $record->status === ExpenseStatus::Dibayarkan->value)
+            ? 'dan langsung <b>dibayar</b> dari Kas Kecil.'
+            : (collect($records)->every(fn ($record) => $record->status === ExpenseStatus::Dibayarkan->value || AutoApproval::wasApplied($record))
             ? 'dan langsung <b>disetujui</b> (auto approve), tinggal menunggu pembayaran Finance.'
-            : 'dan menunggu persetujuan Finance.';
+            : 'dan menunggu persetujuan Finance.');
 
         $this->show(
             $chatId,

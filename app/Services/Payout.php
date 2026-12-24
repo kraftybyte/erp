@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\DB;
 class Payout
 {
     /**
-     * @param  array{reference?: ?string, attachment_pay?: ?string}  $extra
+     * @param  array{reference?: ?string, attachment_pay?: ?string, time?: ?string}  $extra
      *
      * @throws PayoutException
      */
@@ -48,6 +48,7 @@ class Payout
                 'reference_type'     => 'expense',
                 'reference_id'       => $expense->id,
                 'transaction_date'   => ($paidAt ?? now())->toDateString(),
+                'transaction_time'   => $extra['time'] ?? null,
                 'category'           => 'operational',
             ]);
 
@@ -58,7 +59,8 @@ class Payout
                 'paid_by'            => $by?->id,
                 'paid'               => $amount,
                 'payment_account_id' => $account->id,
-            ] + array_intersect_key($extra, array_flip(['reference', 'attachment_pay'])));
+            ] + ($account->isKasKecil() ? ['kas_kecil_id' => $account->id] : [])
+              + array_intersect_key($extra, array_flip(['reference', 'attachment_pay'])));
 
             return $expense;
         });

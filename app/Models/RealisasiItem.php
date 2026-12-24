@@ -21,6 +21,7 @@ class RealisasiItem extends Model
         'price',
         'subtotal',
         'receipt_date',
+        'receipt_time',
     ];
 
     protected $casts = [

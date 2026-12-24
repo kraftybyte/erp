@@ -18,6 +18,7 @@ class Realisasi extends Model
         'batch_number',
         'uploaded_by',
         'notes',
+        'kas_kecil_id',
     ];
 
     protected $casts = [
@@ -33,6 +34,12 @@ class Realisasi extends Model
     public function uploadedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'uploaded_by');
+    }
+
+    /** Kas Kecil yang dipotong nota batch ini; null = dibayar terpisah. */
+    public function kasKecil(): BelongsTo
+    {
+        return $this->belongsTo(PaymentAccount::class, 'kas_kecil_id');
     }
 
     public function items(): HasMany

@@ -25,6 +25,7 @@ class Expense extends Model
         'category', 'amount', 'attachment', 'reference', 'status',
         'rejection_reason', 'attachment_pay',
         'payment_account_id', 'paid', 'paid_by', 'approved_by',
+        'kas_kecil_id', 'receipt_time',
     ];
 
     protected $casts = [

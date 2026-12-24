@@ -2,12 +2,22 @@
 
 namespace App\Services;
 
+use App\Enums\FinanceCategory;
+use App\Models\Advance;
+use App\Models\Expense;
 use App\Models\PaymentAccount;
+use App\Models\Realisasi;
+use App\Models\RealisasiItem;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Settings\GeneralSettings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Kas Kecil: rekening jenis kas_kecil, satu per pemegang petty cash.
@@ -93,6 +103,265 @@ class KasKecil
             ->where('reference_type', Transaction::REFERENCE_TRANSFER)
             ->whereNotNull('reference_id')
             ->select('reference_id');
+    }
+
+    // =================================================================
+    // Nota memotong Kas Kecil (Settings → General → Persetujuan)
+    // =================================================================
+
+    public static function enabled(): bool
+    {
+        try {
+            return (bool) app(GeneralSettings::class)->kas_kecil_nota;
+        } catch (MissingSettings) {
+            return false; // Setting belum dimigrasi: Finance membayar lewat tombol Bayar.
+        }
+    }
+
+    public static function find(mixed $id): ?PaymentAccount
+    {
+        return $id ? PaymentAccount::kasKecil()->find((int) $id) : null;
+    }
+
+    /** @return array<int, string> pilihan untuk form */
+    public static function options(): array
+    {
+        return PaymentAccount::active()->kasKecil()->orderBy('name')->get()
+            ->mapWithKeys(fn (PaymentAccount $box) => [$box->id => "{$box->name} ({$box->getFormattedBalance()})"])->all();
+    }
+
+    /**
+     * Kas Kecil bawaan untuk nota $user: satu-satunya yang aktif, atau yang
+     * nama pemegangnya sama. Null (dan Finance memilih) bila tidak pasti atau
+     * settingnya mati; gaji dan honor dibayar lewat transfer bank.
+     */
+    public static function defaultFor(?User $user, ?string $category = null): ?PaymentAccount
+    {
+        if (! self::enabled() || in_array($category, FinanceCategory::payroll(), true)) {
+            return null;
+        }
+
+        $boxes = PaymentAccount::active()->kasKecil()->get();
+
+        if ($boxes->count() > 1) {
+            $name  = mb_strtoupper(trim("{$user?->firstname} {$user?->lastname}"));
+            $boxes = $boxes->filter(fn (PaymentAccount $box) => self::names($box, $name));
+        }
+
+        return $boxes->count() === 1 ? $boxes->first() : null;
+    }
+
+    /**
+     * Item realisasi yang sudah dipotong dari Kas Kecil.
+     *
+     * @param  array<int, int>  $itemIds
+     * @return array<int, int>  [id item => id transaksi]
+     */
+    public static function cuts(array $itemIds): array
+    {
+        return Transaction::where('reference_type', Transaction::REFERENCE_NOTA)->whereIn('reference_id', $itemIds)->pluck('id', 'reference_id')->all();
+    }
+
+    /**
+     * Samakan potongan Kas Kecil dengan nota advance ini: satu transaksi keluar
+     * per nota pada tanggal struknya (tanpa tanggal: tanggal batch dikirim), dan
+     * paid advance ikut. Dipanggil setiap kali notanya ditambah, diubah, atau dihapus.
+     *
+     * Nota yang melewati plafon, atau yang sudah tertutup pembayaran lain,
+     * tidak dipotong; yang sudah dipotong tidak ditarik lagi kecuali nominalnya naik.
+     *
+     * @param  bool  $release  kembalikan semua potongannya (advance dihapus)
+     */
+    public static function syncAdvance(Advance $advance, bool $release = false): void
+    {
+        DB::transaction(function () use ($advance, $release) {
+            $fresh   = Advance::withTrashed()->lockForUpdate()->find($advance->getKey());
+            $batches = DB::table('realisasi_batches')->where('advance_id', $advance->getKey())->select('id');
+            $cut     = Transaction::where('reference_type', Transaction::REFERENCE_NOTA)
+                ->whereIn('reference_id', DB::table('realisasi_items')->whereIn('realisasi_id', $batches)->select('id'))
+                ->get()->keyBy('reference_id')->toBase(); // toBase: except() koleksi Eloquent memakai id model, bukan kuncinya
+
+            $items = ! $fresh || $release || $fresh->trashed() || $fresh->status === Advance::STATUS_DITOLAK || ! $fresh->paysParallel()
+                ? collect()
+                : RealisasiItem::with('realizasi')
+                    ->whereHas('realizasi', fn ($query) => $query->where('advance_id', $fresh->id)->whereNotNull('kas_kecil_id'))
+                    ->orderBy('id')->get();
+
+            if (! $fresh || ($items->isEmpty() && $cut->isEmpty())) {
+                return;
+            }
+
+            $other = round((float) $fresh->paid - (float) $cut->sum('amount'), 2);
+            $room  = min(AdvanceParallel::cap($fresh), $fresh->realizedTotal()) - $other;
+            $kept  = collect();
+
+            foreach ($items->sortBy(fn (RealisasiItem $item) => isset($cut[$item->id]) ? 0 : 1) as $item) {
+                $amount = (float) $item->subtotal;
+                $before = $cut->get($item->id)?->amount;
+
+                if ($amount > 0 && (($before !== null && $amount <= (float) $before) || $amount < $room + RealisasiService::EXACT_MATCH_TOLERANCE)) {
+                    $kept->push($item);
+                    $room -= $amount;
+                }
+            }
+
+            $accounts = $cut->pluck('payment_account_id');
+
+            foreach ($kept as $item) {
+                $transaction = $cut->get($item->id) ?? new Transaction([
+                    'created_by'     => auth()->id() ?? $item->realizasi->uploaded_by,
+                    'type'           => Transaction::TYPE_OUT,
+                    'category'       => 'operational',
+                    'reference_type' => Transaction::REFERENCE_NOTA,
+                    'reference_id'   => $item->id,
+                ]);
+
+                $transaction->fill([
+                    'payment_account_id' => $item->realizasi->kas_kecil_id,
+                    'amount'             => $item->subtotal,
+                    'transaction_date'   => ($item->receipt_date ?? $item->realizasi->created_at)->toDateString(),
+                    'transaction_time'   => $item->receipt_date ? $item->receipt_time : null,
+                    'description'        => "Nota advance #{$fresh->id}: {$item->name}",
+                ])->save();
+
+                $accounts->push($transaction->payment_account_id);
+            }
+
+            $cut->except($kept->pluck('id')->all())->each->delete();
+            self::syncBalances($accounts);
+
+            $paid  = round($other + (float) $kept->sum('subtotal'), 2);
+            $first = Transaction::where('type', Transaction::TYPE_OUT)
+                ->where(fn ($query) => $query
+                    ->where(fn ($query) => $query->where('reference_type', Transaction::REFERENCE_ADVANCE)->where('reference_id', $fresh->id))
+                    ->orWhere(fn ($query) => $query->where('reference_type', Transaction::REFERENCE_NOTA)->whereIn('reference_id', $kept->pluck('id'))))
+                ->min('transaction_date');
+
+            $fresh->updateQuietly($paid > 0 ? [
+                'paid'               => $paid,
+                'paid_at'            => $first ?? $fresh->paid_at,
+                'paid_by'            => $fresh->paid_by ?? auth()->id(),
+                'payment_account_id' => $fresh->payment_account_id ?? $kept->first()?->realizasi->kas_kecil_id,
+            ] : ['paid' => 0, 'paid_at' => null, 'paid_by' => null, 'payment_account_id' => null]);
+        });
+
+        if (! $release) {
+            $advance->refresh();
+        }
+    }
+
+    /**
+     * Expense kantor dengan Kas Kecil: begitu Disetujui dan notanya ada, dibayar
+     * dari Kas Kecil pada tanggal struknya. Nominal, tanggal, atau Kas Kecil yang
+     * diubah ikut ke transaksinya; dihapus, ditolak, atau dilepas dari Kas Kecil
+     * mengembalikan uangnya.
+     */
+    public static function syncExpense(Expense $expense, bool $release = false): void
+    {
+        DB::transaction(function () use ($expense, $release) {
+            $fresh = Expense::withTrashed()->lockForUpdate()->find($expense->getKey());
+
+            if (! $fresh) {
+                return;
+            }
+
+            $box     = self::find($fresh->kas_kecil_id);
+            $payment = Transaction::where('reference_type', Transaction::REFERENCE_EXPENSE)->where('reference_id', $fresh->id)
+                ->where('type', Transaction::TYPE_OUT)->whereIn('payment_account_id', PaymentAccount::kasKecil()->select('id'))->first();
+            $gone    = $release || ! $box || $fresh->trashed() || $fresh->status === 'Ditolak';
+
+            if (! $payment) {
+                if (! $gone && $fresh->status === 'Disetujui' && filled($fresh->attachment) && (float) $fresh->amount > 0) {
+                    app(Payout::class)->expense($fresh, (float) $fresh->amount, $box, auth()->user() ?? $fresh->approvedBy, ['time' => $fresh->receipt_time], $fresh->submission_date);
+                }
+
+                return;
+            }
+
+            $accounts = collect([$payment->payment_account_id]);
+
+            if ($gone) {
+                $payment->delete();
+                $fresh->updateQuietly(['paid' => null, 'paid_by' => null, 'payment_account_id' => null]
+                    + ($fresh->status === 'Ditolak' ? [] : ['status' => 'Disetujui']));
+            } else {
+                // Hanya yang diubah: pembayaran sebagian dan tanggal bayar yang dikoreksi Finance tetap.
+                $payment->update(['payment_account_id' => $box->id]
+                    + ($expense->wasChanged('amount') ? ['amount' => $fresh->amount] : [])
+                    + ($expense->wasChanged(['submission_date', 'receipt_time']) ? ['transaction_date' => $fresh->submission_date->toDateString(), 'transaction_time' => $fresh->receipt_time] : []));
+                $fresh->updateQuietly(['paid' => $payment->amount, 'payment_account_id' => $box->id]);
+                $accounts->push($box->id);
+            }
+
+            self::syncBalances($accounts);
+        });
+
+        if (! $release) {
+            $expense->refresh();
+        }
+    }
+
+    /**
+     * Finance memindahkan nota expense ke project: menjadi realisasi $advance
+     * (memakai plafonnya, potongan Kas Kecil ikut pindah), expense-nya dihapus.
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function moveToAdvance(Expense $expense, Advance $advance): Realisasi
+    {
+        return DB::transaction(function () use ($expense, $advance) {
+            $expense = Expense::lockForUpdate()->findOrFail($expense->getKey());
+
+            if (! self::movable($expense)) {
+                throw new InvalidArgumentException('Expense ini sudah dibayar dari rekening bank, jadi tidak bisa dipindah.');
+            }
+
+            $disk  = Storage::disk('public');
+            $files = [];
+
+            if ($expense->attachment && $disk->exists($expense->attachment)) {
+                // Disalin: menghapus batch menghapus filenya, sedangkan expense masih bisa dipulihkan.
+                $path = "realisasi/{$advance->id}/" . Str::uuid() . '.' . pathinfo($expense->attachment, PATHINFO_EXTENSION);
+                $disk->copy($expense->attachment, $path);
+                $files[] = ['original_name' => basename($expense->attachment), 'filepath' => $path, 'filesize' => $disk->size($path), 'mime_type' => $disk->mimeType($path) ?: null];
+            }
+
+            $batch = app(RealisasiService::class)->createBatch($advance, [
+                'uploaded_by'  => $expense->user_id,
+                'notes'        => "Dipindah dari expense #{$expense->id}",
+                'kas_kecil_id' => $expense->kas_kecil_id,
+            ], [[
+                'name'         => Str::limit((string) $expense->keterangan_expense, 100, ''),
+                'description'  => $expense->keterangan_expense,
+                'quantity'     => 1,
+                'price'        => (float) $expense->amount,
+                'receipt_date' => $expense->submission_date?->toDateString(),
+                'receipt_time' => $expense->receipt_time,
+            ]], $files);
+
+            $expense->delete();
+
+            return $batch;
+        });
+    }
+
+    /** Belum dibayar, atau dibayar dari Kas Kecil. */
+    public static function movable(Expense $expense): bool
+    {
+        return in_array($expense->status, ['Pending', 'Disetujui'], true)
+            || ($expense->status === 'Dibayarkan' && self::find($expense->payment_account_id) !== null);
+    }
+
+    /** Advance yang bisa menerima nota dari Kas Kecil: plafonnya belum dibayar di depan. */
+    public static function targets(): Builder
+    {
+        return AdvanceParallel::whereRealizable(Advance::query(), [Advance::STATUS_REALIZED_USER, Advance::STATUS_DIBAYARKAN])
+            ->where(fn (Builder $query) => $query->where('pay_parallel', true)->orWhere('status', Advance::STATUS_DISETUJUI));
+    }
+
+    private static function syncBalances(Collection $accountIds): void
+    {
+        PaymentAccount::whereKey($accountIds->filter()->unique()->all())->get()->each->syncBalanceFromTransactions();
     }
 
     /** Nama pemegang (kata 3 huruf ke atas) tertulis di berita transfer. */

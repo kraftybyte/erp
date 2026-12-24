@@ -6,6 +6,7 @@ use App\Models\Expense;
 use App\Models\User;
 use App\Helpers\NotifHelper;
 use App\Services\AutoApproval;
+use App\Services\KasKecil;
 
 class ExpenseObserver
 {
@@ -35,6 +36,19 @@ class ExpenseObserver
 
         // Telegram ke Director/Finance, dengan tombol Setujui/Tolak (bot laporan keuangan).
         app(\App\Services\Telegram\ManagementAlerts::class)->newSubmission($expense);
+
+        KasKecil::syncExpense($expense);
+    }
+
+    /** Expense dihapus: uangnya kembali ke Kas Kecil; dipulihkan: dipotong lagi. */
+    public function deleting(Expense $expense): void
+    {
+        KasKecil::syncExpense($expense, release: true);
+    }
+
+    public function restored(Expense $expense): void
+    {
+        KasKecil::syncExpense($expense);
     }
 
     public function updated(Expense $expense): void
@@ -105,6 +119,11 @@ class ExpenseObserver
                 'warning',
                 $url
             );
+        }
+
+        // Terakhir: potongan Kas Kecil mengikuti status, nota, nominal, dan tanggalnya.
+        if ($expense->wasChanged(['status', 'attachment', 'amount', 'submission_date', 'receipt_time', 'kas_kecil_id'])) {
+            KasKecil::syncExpense($expense);
         }
     }
 }

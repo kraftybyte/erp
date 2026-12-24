@@ -70,6 +70,7 @@ ColorHelper::absenceCategory($cat) // absence category
 ### Critical Services
 - `ContractTemplateService` - Generates contract HTML
 - `MetricsEngine` - Financial metrics calculation
+- `KasKecil` - Petty cash per pemegang. Dengan setting `kas_kecil_nota`, nota realisasi/expense langsung memotong Kas Kecil pada tanggal struk (`syncAdvance`/`syncExpense`, transaksi `reference_type = nota`); advance hanya plafon
 
 ## File Locations
 

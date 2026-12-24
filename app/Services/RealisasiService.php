@@ -69,6 +69,14 @@ class RealisasiService
             // Check if this is the first batch - if so, update status to 'Sudah di-Realisasi User'
             $isFirstBatch = $advance->realizasis()->count() === 0;
 
+            $box = self::batchBox($advance, $data);
+
+            // Kelebihan yang dulu disetujui tidak berlaku untuk nota baru yang
+            // melewati plafon lagi: ditahan dulu sampai disetujui.
+            if ($box && $advance->overrun_approved_by && round($newTotal - $advance->realisasiBasis(), 2) >= self::EXACT_MATCH_TOLERANCE) {
+                $advance->update(['overrun_approved_by' => null, 'overrun_approved_at' => null]);
+            }
+
             // Create batch
             $batch = Realisasi::create([
                 'advance_id' => $advance->id,
@@ -77,6 +85,7 @@ class RealisasiService
                 // eksplisit; tanpa ini batch tercatat atas nama user id 1.
                 'uploaded_by' => $data['uploaded_by'] ?? Auth::user()?->id ?? 1,
                 'notes' => $data['notes'] ?? null,
+                'kas_kecil_id' => $box,
             ]);
 
             // Create items
@@ -90,6 +99,7 @@ class RealisasiService
                     'price' => $itemData['price'],
                     // Tanggal pembelian di struk/bukti bayar (dibaca AI).
                     'receipt_date' => self::receiptDate($itemData['receipt_date'] ?? null),
+                    'receipt_time' => self::receiptTime($itemData['receipt_time'] ?? null),
                     // subtotal calculated automatically via model boot
                 ]);
 
@@ -116,6 +126,8 @@ class RealisasiService
                     + ($advance->status === Advance::STATUS_DISETUJUI ? ['pay_parallel' => true] : []));
             }
 
+            KasKecil::syncAdvance($advance);
+
             return $batch;
         });
 
@@ -137,6 +149,28 @@ class RealisasiService
         [$year, $month, $day] = array_map('intval', explode('-', $date));
 
         return checkdate($month, $day, $year) && $date <= today()->toDateString() ? $date : null;
+    }
+
+    /** Jam di struk "HH:MM" yang masuk akal, atau null. */
+    public static function receiptTime(mixed $time): ?string
+    {
+        return is_string($time) && preg_match('/^([01]\d|2[0-3]):[0-5]\d/', $time, $found) ? $found[0] : null;
+    }
+
+    /**
+     * Kas Kecil yang membayar batch baru: pilihan Finance ('kas_kecil_id', null
+     * = dibayar terpisah), atau Kas Kecil bawaan pengunggah. Advance yang
+     * dibayar di depan tidak memotong Kas Kecil: uangnya sudah keluar.
+     */
+    private static function batchBox(Advance $advance, array $data): ?int
+    {
+        if (! $advance->paysParallel() && $advance->status !== Advance::STATUS_DISETUJUI) {
+            return null;
+        }
+
+        return array_key_exists('kas_kecil_id', $data)
+            ? KasKecil::find($data['kas_kecil_id'])?->id
+            : KasKecil::defaultFor(isset($data['uploaded_by']) ? User::find($data['uploaded_by']) : Auth::user())?->id;
     }
 
     /**
@@ -559,6 +593,9 @@ class RealisasiService
             'overrun_approved_at' => now(),
             'status' => Advance::STATUS_REALIZED_USER,
         ]);
+
+        // Nota yang ditahan karena melewati plafon sekarang dipotong.
+        KasKecil::syncAdvance($advance);
     }
 
     /**
@@ -651,6 +688,7 @@ class RealisasiService
             }
 
             $batch->delete();
+            KasKecil::syncAdvance($advance);
 
             // Status mengikuti batch yang tersisa. Tanpa batch, advance kembali
             // menunggu realisasi pertama. Tanpa event: observer akan mengirim
@@ -679,8 +717,9 @@ class RealisasiService
      * @param  array<int, array{name: string, description?: ?string, receipt_date?: ?string}>  $items  per id item
      * @param  array<int, array>  $newFiles  file yang sudah disimpan, bentuk attachFiles()
      * @param  int[]  $removeFileIds
+     * @param  int|null|false  $box  Kas Kecil yang membayar batch ini, null = dibayar terpisah, false = tidak diubah
      */
-    public function updateBatch(Realisasi $batch, ?string $notes, array $items, array $newFiles = [], array $removeFileIds = []): void
+    public function updateBatch(Realisasi $batch, ?string $notes, array $items, array $newFiles = [], array $removeFileIds = [], int|null|false $box = false): void
     {
         if (! $batch->advance->isEditable()) {
             throw new \InvalidArgumentException(self::ERROR_ADVANCE_COMPLETED);
@@ -688,15 +727,16 @@ class RealisasiService
 
         $paths = [];
 
-        DB::transaction(function () use ($batch, $notes, $items, $newFiles, $removeFileIds, &$paths) {
-            $batch->update(['notes' => filled($notes) ? $notes : null]);
+        DB::transaction(function () use ($batch, $notes, $items, $newFiles, $removeFileIds, $box, &$paths) {
+            $batch->update(['notes' => filled($notes) ? $notes : null]
+                + ($box !== false && $batch->advance->paysParallel() ? ['kas_kecil_id' => KasKecil::find($box)?->id] : []));
 
             foreach ($batch->items as $item) {
                 if (isset($items[$item->id])) {
                     $this->updateItem($item, [
                         'name'         => $items[$item->id]['name'],
                         'receipt_date' => $items[$item->id]['receipt_date'] ?? null,
-                    ]);
+                    ] + (array_key_exists('receipt_time', $items[$item->id]) ? ['receipt_time' => $items[$item->id]['receipt_time']] : []));
                     // updateItem() mengabaikan null; keterangan yang dikosongkan memang dihapus.
                     $item->update(['description' => filled($items[$item->id]['description'] ?? null) ? $items[$item->id]['description'] : null]);
                 }
@@ -710,6 +750,8 @@ class RealisasiService
             if ($newFiles !== [] && ($first = $batch->items->first())) {
                 $this->attachFiles($first, $newFiles);
             }
+
+            KasKecil::syncAdvance($batch->advance);
         });
 
         ReceiptScanner::delete($paths);
@@ -723,7 +765,7 @@ class RealisasiService
      */
     public function getBatchesWithDetails(Advance $advance): \Illuminate\Support\Collection
     {
-        return Realisasi::with(['items.files', 'uploadedBy'])
+        return Realisasi::with(['items.files', 'uploadedBy', 'kasKecil'])
             ->where('advance_id', $advance->id)
             ->orderBy('batch_number')
             ->get();
@@ -737,7 +779,10 @@ class RealisasiService
      */
     public function batchesForDisplay(Advance $advance): array
     {
-        return $this->getBatchesWithDetails($advance)
+        $batches = $this->getBatchesWithDetails($advance);
+        $cut     = KasKecil::cuts($batches->flatMap->items->pluck('id')->all());
+
+        return $batches
             ->map(fn (Realisasi $b) => [
                 'id' => $b->id,
                 'batch_number' => $b->batch_number,
@@ -745,6 +790,7 @@ class RealisasiService
                 'created_at' => $b->created_at->toIso8601String(),
                 'uploaded_by_name' => $b->uploadedBy->fullName ?? 'Unknown',
                 'total_amount' => $b->getTotalAmount(),
+                'kas_kecil' => $b->kasKecil?->name,
                 'items' => $b->items->map(fn (RealisasiItem $i) => [
                     'id' => $i->id,
                     'name' => $i->name,
@@ -753,6 +799,8 @@ class RealisasiService
                     'price' => $i->price,
                     'subtotal' => $i->subtotal,
                     'receipt_date' => $i->receipt_date?->toDateString(),
+                    'receipt_time' => $i->receipt_time ? substr($i->receipt_time, 0, 5) : null,
+                    'cut' => isset($cut[$i->id]),
                     'files' => $i->files->map(fn (RealisasiFile $f) => [
                         'id' => $f->id,
                         'original_name' => $f->original_name,
@@ -777,12 +825,19 @@ class RealisasiService
      */
     public function updateItem(RealisasiItem $item, array $data): RealisasiItem
     {
-        $item->update([
-            'name' => $data['name'] ?? $item->name,
-            'description' => $data['description'] ?? $item->description,
-            'quantity' => $data['quantity'] ?? $item->quantity,
-            'price' => $data['price'] ?? $item->price,
-        ] + (array_key_exists('receipt_date', $data) ? ['receipt_date' => self::receiptDate($data['receipt_date'])] : []));
+        DB::transaction(function () use ($item, $data) {
+            $item->update([
+                'name' => $data['name'] ?? $item->name,
+                'description' => $data['description'] ?? $item->description,
+                'quantity' => $data['quantity'] ?? $item->quantity,
+                'price' => $data['price'] ?? $item->price,
+            ] + (array_key_exists('receipt_date', $data) ? ['receipt_date' => self::receiptDate($data['receipt_date'])] : [])
+              + (array_key_exists('receipt_time', $data) ? ['receipt_time' => self::receiptTime($data['receipt_time'])] : []));
+
+            if ($advance = $item->realizasi?->advance) {
+                KasKecil::syncAdvance($advance);
+            }
+        });
 
         return $item->fresh();
     }

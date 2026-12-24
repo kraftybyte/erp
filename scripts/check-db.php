@@ -285,6 +285,12 @@ try {
 
     foreach (['expense' => \App\Models\Expense::class, 'advance' => Advance::class] as $type => $model) {
         $cash  = DB::table('transactions')->where('type', 'out')->where('reference_type', $type)->selectRaw('reference_id, SUM(amount) AS total')->groupBy('reference_id')->pluck('total', 'reference_id');
+        // Nota yang dipotong dari Kas Kecil juga membayar advance-nya.
+        if ($type === 'advance') {
+            DB::table('transactions as t')->join('realisasi_items as i', 'i.id', '=', 't.reference_id')->join('realisasi_batches as b', 'b.id', '=', 'i.realisasi_id')
+                ->where('t.reference_type', 'nota')->selectRaw('b.advance_id, SUM(t.amount) AS total')->groupBy('b.advance_id')->pluck('total', 'advance_id')
+                ->each(fn ($total, $id) => $cash[$id] = (float) ($cash[$id] ?? 0) + (float) $total);
+        }
         $drift = $model::where('paid', '>', 0)->get(['id', 'paid'])->concat($model::whereIn('id', $cash->keys())->where(fn ($q) => $q->whereNull('paid')->orWhere('paid', '<=', 0))->get(['id', 'paid']))
             ->filter(fn ($row) => abs((float) $row->paid - (float) ($cash[$row->id] ?? 0)) > 1);
         echo "   " . ucfirst($type) . ': kolom dibayar ≠ uang keluar rekening: ' . ($drift->isEmpty() ? 'tidak ada' : $drift->count() . ' · selisih ' . $rupiah($drift->sum(fn ($row) => (float) $row->paid - (float) ($cash[$row->id] ?? 0)))
@@ -307,7 +313,7 @@ try {
     $finance = app(\App\Services\FinanceOverview::class);
     $adv     = $finance->advances();
     $open    = $finance->openAdvances();
-    $cashOut = DB::table('transactions')->where('type', 'out')->where('reference_type', 'advance')->sum('amount');
+    $cashOut = DB::table('transactions')->where('type', 'out')->whereIn('reference_type', ['advance', 'nota'])->sum('amount');
     $done    = $open->filter(fn (array $row) => $row['disbursed'] > 0 && $row['outstanding'] <= 1);
     echo '   Advance sepanjang waktu: dicairkan ' . $rupiah($adv['disbursed']['amount']) . ' · uang keluar rekening ' . $rupiah($cashOut) . ' · direalisasi ' . $rupiah($adv['realized'])
         . ' · dikembalikan ' . $rupiah($adv['returned']) . ' · belum dilaporkan ' . $rupiah($adv['outstanding']['amount']) . " ({$adv['outstanding']['count']} advance)"

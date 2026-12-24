@@ -12,6 +12,7 @@ use App\Exceptions\PayoutException;
 use App\Models\PaymentAccount;
 use App\Services\AdvanceParallel;
 use App\Services\Payout;
+use App\Services\KasKecil;
 use App\Services\RealisasiService;
 use App\Services\ReceiptScanner;
 use Filament\Actions\Action;
@@ -45,6 +46,8 @@ class RealisasiAdvance extends Page
     public array $batchFiles = [];
     /** @var int[] bukti lama yang dibuang saat disimpan */
     public array $removedFileIds = [];
+    /** Kas Kecil yang membayar batch ini; kosong = dibayar terpisah (hanya Finance yang memilih). */
+    public ?string $batchBox = null;
 
     /** @var array<string, bool> file unggahan yang tanggalnya sudah dibaca AI */
     public array $readFiles = [];
@@ -232,6 +235,7 @@ class RealisasiAdvance extends Page
             'canEdit'    => $this->canChangeRealisasi(),
             'parallel'   => $record->paysParallel() || ($record->status === Advance::STATUS_DISETUJUI && AdvanceParallel::allows($record)),
             'statusNote' => $this->statusNote(),
+            'boxOptions' => $this->showBatchModal ? $this->boxOptions() : [],
         ];
     }
 
@@ -273,13 +277,32 @@ class RealisasiAdvance extends Page
             ],
             $this->status === 'over_run' => [
                 'color' => 'warning', 'title' => 'Realisasi melebihi advance ' . $rupiah($this->overrun),
-                'body'  => 'Menunggu persetujuan Finance. Batch baru ditahan sampai kelebihannya disetujui.',
+                'body'  => 'Menunggu persetujuan Finance. Batch baru ditahan sampai kelebihannya disetujui.'
+                    . (collect($this->batches)->contains(fn ($batch) => $batch['kas_kecil']) ? ' Nota yang melewati plafon belum dipotong dari Kas Kecil.' : ''),
             ],
             default => [
                 'color' => 'info', 'title' => 'Sisa ' . $rupiah($this->remaining) . ' belum direalisasi',
                 'body'  => 'Tambahkan batch untuk pengeluaran berikutnya, atau kembalikan sisanya ke Finance.',
             ],
         };
+    }
+
+    /**
+     * Pilihan Kas Kecil di modal batch: hanya Finance, dan hanya untuk advance
+     * yang tidak dibayar di depan.
+     *
+     * @return array<int, string>
+     */
+    private function boxOptions(): array
+    {
+        $plafon = $this->record->paysParallel() || $this->record->status === Advance::STATUS_DISETUJUI;
+
+        // Kas Kecil batch yang sedang diubah tetap ada walau sudah dinonaktifkan atau settingnya dimatikan.
+        $current = $this->editingBatchId ? Realisasi::with('kasKecil')->where('advance_id', $this->record->id)->find($this->editingBatchId)?->kasKecil : null;
+
+        return $this->isFinance() && $plafon && (KasKecil::enabled() || $current)
+            ? KasKecil::options() + ($current ? [$current->id => $current->name] : [])
+            : [];
     }
 
     private function refuseChange(): void
@@ -328,6 +351,7 @@ class RealisasiAdvance extends Page
     {
         $this->reset(['batchNotes', 'uploadedFiles', 'batchItems', 'readFiles', 'editingBatchId', 'batchFiles', 'removedFileIds']);
         $this->batchItems = [self::emptyItem()];
+        $this->batchBox = ((string) KasKecil::defaultFor(auth()->user())?->id) ?: null;
         $this->showBatchModal = true;
         $this->dispatch('open-modal', id: 'realisasi-batch');
     }
@@ -356,6 +380,7 @@ class RealisasiAdvance extends Page
         $this->reset(['uploadedFiles', 'readFiles', 'removedFileIds']);
         $this->editingBatchId = $batch->id;
         $this->batchNotes     = (string) $batch->notes;
+        $this->batchBox       = ((string) $batch->kas_kecil_id) ?: null;
         $this->batchItems     = $batch->items->map(fn (RealisasiItem $item) => [
             'id'           => $item->id,
             'name'         => $item->name,
@@ -363,6 +388,7 @@ class RealisasiAdvance extends Page
             'quantity'     => (float) $item->quantity,
             'price'        => (float) $item->price,
             'receipt_date' => $item->receipt_date?->toDateString(),
+            'receipt_time' => $item->receipt_time ? substr($item->receipt_time, 0, 5) : null,
             'date_ai'      => false,
         ])->all();
         $this->batchFiles = $batch->items->flatMap->files->map(fn (RealisasiFile $file) => [
@@ -405,7 +431,7 @@ class RealisasiAdvance extends Page
     /** receipt_date: tanggal pembelian di struk; date_ai: diisi dari bacaan AI. */
     private static function emptyItem(): array
     {
-        return ['name' => '', 'description' => '', 'quantity' => 1, 'price' => null, 'receipt_date' => null, 'date_ai' => false];
+        return ['name' => '', 'description' => '', 'quantity' => 1, 'price' => null, 'receipt_date' => null, 'receipt_time' => null, 'date_ai' => false];
     }
 
     /**
@@ -430,11 +456,13 @@ class RealisasiAdvance extends Page
                 continue;
             }
 
-            $date = RealisasiService::receiptDate($parser->readReceipt(['mime' => $mime, 'data' => (string) $file->get()])['date'] ?? null);
+            $read = $parser->readReceipt(['mime' => $mime, 'data' => (string) $file->get()]);
+            $date = RealisasiService::receiptDate($read['date'] ?? null);
 
             foreach ($this->batchItems as $index => $item) {
                 if ($date && empty($item['receipt_date'])) {
                     $this->batchItems[$index]['receipt_date'] = $date;
+                    $this->batchItems[$index]['receipt_time'] = $read['time'] ?? null;
                     $this->batchItems[$index]['date_ai']      = true;
 
                     break;
@@ -494,6 +522,7 @@ class RealisasiAdvance extends Page
                             'quantity' => $item['quantity'] ?? 1,
                             'price' => $item['price'],
                             'receipt_date' => $item['receipt_date'] ?? null,
+                            'receipt_time' => $item['receipt_time'] ?? null,
                         ];
                     }
                 }
@@ -501,7 +530,7 @@ class RealisasiAdvance extends Page
                 $service = new RealisasiService();
                 $service->createBatch(
                     $this->record,
-                    ['notes' => $this->batchNotes],
+                    ['notes' => $this->batchNotes] + ($this->boxOptions() ? ['kas_kecil_id' => $this->batchBox] : []),
                     $items,
                     $files
                 );
@@ -551,10 +580,13 @@ class RealisasiAdvance extends Page
                     'name'         => trim($item['name']),
                     'description'  => $item['description'] ?? null,
                     'receipt_date' => $item['receipt_date'] ?? null,
+                    'receipt_time' => $item['receipt_time'] ?? null,
                 ]])->all(),
                 $this->storeUploads($stored),
                 array_map('intval', $this->removedFileIds),
+                $this->boxOptions() ? ((int) $this->batchBox ?: null) : false,
             );
+            $this->record->refresh();
 
             $this->closeBatchModal();
             $this->refreshStats();
@@ -609,6 +641,7 @@ class RealisasiAdvance extends Page
             $batch = Realisasi::where('advance_id', $this->record->id)->findOrFail($batchId);
             $service = new RealisasiService();
             $service->deleteBatch($batch);
+            $this->record->refresh();
             $this->refreshStats();
 
             Notification::make()

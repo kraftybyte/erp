@@ -22,6 +22,8 @@ class Transaction extends Model
     const REFERENCE_DEPOSIT = 'deposit';
     // Uang masuk Kas Kecil dari rekening lain (reference_id = transaksi keluar asalnya): bukan pemasukan.
     const REFERENCE_TRANSFER = 'transfer';
+    // Nota realisasi advance yang dipotong dari Kas Kecil (reference_id = realisasi_items.id): mengikuti notanya, lihat KasKecil.
+    const REFERENCE_NOTA = 'nota';
 
     protected $fillable = [
         'payment_account_id',
@@ -32,6 +34,7 @@ class Transaction extends Model
         'reference_type',
         'reference_id',
         'transaction_date',
+        'transaction_time',
         'category',
         // Bukti transfer (mis. pengembalian sisa advance). Kolomnya sudah lama ada,
         // tapi tidak pernah masuk fillable sehingga diam-diam dibuang saat disimpan.
@@ -154,6 +157,7 @@ class Transaction extends Model
             self::REFERENCE_ADVANCE => 'Advance #' . $this->reference_id,
             self::REFERENCE_INVOICE => 'Invoice ' . ($this->getInvoiceUuid() ?? '#' . $this->reference_id),
             self::REFERENCE_DEPOSIT => 'Deposit',
+            self::REFERENCE_NOTA => 'Nota advance',
             default => ucfirst($this->reference_type),
         };
     }

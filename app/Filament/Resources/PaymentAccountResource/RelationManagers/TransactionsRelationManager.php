@@ -236,9 +236,11 @@ class TransactionsRelationManager extends RelationManager
             ->actions([
                 Tables\Actions\ViewAction::make(),
                 // Masuknya petty cash ke Kas Kecil mengikuti transaksi keluar di rekening banknya: diubah dari sana.
-                Tables\Actions\EditAction::make()->hidden(fn (Transaction $record) => $record->reference_type === Transaction::REFERENCE_TRANSFER),
-                Tables\Actions\DeleteAction::make(),
+                // Potongan nota mengikuti notanya: diubah atau dihapus dari halaman Realisasi.
+                Tables\Actions\EditAction::make()->hidden(fn (Transaction $record) => in_array($record->reference_type, [Transaction::REFERENCE_TRANSFER, Transaction::REFERENCE_NOTA], true)),
+                Tables\Actions\DeleteAction::make()->hidden(fn (Transaction $record) => $record->reference_type === Transaction::REFERENCE_NOTA),
             ])
+            ->checkIfRecordIsSelectableUsing(fn (Transaction $record) => $record->reference_type !== Transaction::REFERENCE_NOTA)
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
                     Tables\Actions\DeleteBulkAction::make(),

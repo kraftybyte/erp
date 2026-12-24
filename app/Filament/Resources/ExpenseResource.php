@@ -8,7 +8,9 @@ use App\Filament\Resources\ExpenseResource\Pages;
 use App\Filament\Resources\ExpenseResource\RelationManagers;
 use App\Helpers\ColorHelper;
 use App\Helpers\Money;
+use App\Models\Advance;
 use App\Models\Expense;
+use App\Services\KasKecil;
 use App\Models\PaymentAccount;
 use App\Models\Transaction;
 use Filament\Forms;
@@ -80,7 +82,25 @@ class ExpenseResource extends Resource
                     ->required()
                     ->prefix('Rp')
                     ->formatStateUsing(fn($state) => Money::inputValue($state)),
+
+                static::kasKecilField()
+                    ->default(fn () => KasKecil::defaultFor(auth()->user())?->id)
+                    // Expense yang dibayar dari rekening bank tidak bisa pindah ke Kas Kecil di sini.
+                    ->visible(fn (?Expense $record) => auth()->user()->can('restore_expense')
+                        && (($record?->kas_kecil_id !== null) || (KasKecil::enabled() && in_array($record?->status, [null, 'Pending', 'Disetujui'], true)))),
             ]);
+    }
+
+    /** Pilihan "Dibayar dari": Kas Kecil, atau kosong untuk transfer langsung dari rekening bank. */
+    private static function kasKecilField(): Forms\Components\Select
+    {
+        return Forms\Components\Select::make('kas_kecil_id')
+            ->label('Dibayar dari')
+            ->options(fn () => KasKecil::options())
+            // Kas Kecil yang sudah dinonaktifkan tetap terbaca di expense lamanya.
+            ->getOptionLabelUsing(fn ($value) => KasKecil::find($value)?->name)
+            ->placeholder('Transfer langsung dari rekening bank')
+            ->helperText('Kas Kecil dipotong begitu expense disetujui dan notanya ada, pada tanggal struknya.');
     }
 
     public static function table(Table $table): Table
@@ -397,8 +417,10 @@ class ExpenseResource extends Resource
 
                 Tables\Actions\Action::make('approve')
                     ->label('Approve')
-                    ->action(function ($record) {
-                        $record->update(['status' => 'Disetujui']);
+                    ->fillForm(fn (Expense $record) => ['kas_kecil_id' => $record->kas_kecil_id])
+                    ->form(fn () => KasKecil::enabled() ? [static::kasKecilField()] : [])
+                    ->action(function ($record, array $data) {
+                        $record->update(['status' => 'Disetujui'] + array_intersect_key($data, ['kas_kecil_id' => true]));
                     })
                     ->requiresConfirmation()
                     ->color('success')
@@ -440,6 +462,33 @@ class ExpenseResource extends Resource
                     \App\Filament\Actions\ChangePaymentDateAction::table()
                         ->authorize(fn () => auth()->user()->can('restore_expense', Expense::class))
                         ->visible(fn (Expense $record) => in_array($record->status, ['Dibayarkan', 'Selesai'], true)),
+
+                    // Nota yang ternyata untuk project: memakai plafon advance, bukan expense kantor.
+                    Tables\Actions\Action::make('moveToAdvance')
+                        ->label('Pindahkan ke project (advance)')
+                        ->icon('heroicon-o-arrow-right-circle')
+                        ->color('gray')
+                        ->modalDescription('Nota ini menjadi realisasi advance yang dipilih dan memakai plafonnya. Expense-nya dihapus.')
+                        ->form([
+                            Forms\Components\Select::make('advance_id')
+                                ->label('Advance')
+                                ->options(fn () => KasKecil::targets()->with(['project.deal', 'realizasis.items'])->latest('id')->get()
+                                    ->mapWithKeys(fn (Advance $advance) => [$advance->id => "#{$advance->id} · {$advance->projectLabel()} · sisa plafon "
+                                        . Money::rupiah(max($advance->realisasiBasis() - $advance->realizedTotal(), 0))]))
+                                ->searchable()
+                                ->required(),
+                        ])
+                        ->authorize(fn () => auth()->user()->can('restore_expense') && auth()->user()->can('restore_advance'))
+                        ->visible(fn (Expense $record) => KasKecil::enabled() && KasKecil::movable($record))
+                        ->action(function (Expense $record, array $data) {
+                            try {
+                                KasKecil::moveToAdvance($record, KasKecil::targets()->findOrFail($data['advance_id']));
+                            } catch (\InvalidArgumentException $e) {
+                                throw ValidationException::withMessages(['mountedTableActionsData.0.advance_id' => $e->getMessage()]);
+                            }
+
+                            \Filament\Notifications\Notification::make()->title("Dipindah ke advance #{$data['advance_id']}")->success()->send();
+                        }),
 
                     Tables\Actions\ViewAction::make()->label('Detail'),
                     Tables\Actions\EditAction::make(),
