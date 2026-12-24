@@ -178,7 +178,7 @@ class EditContract extends EditRecord
                                     ->label('Total Nilai Kontrak')
                                     ->numeric()
                                     ->prefix('Rp ')
-                                    ->reactive()
+                                    ->live(onBlur: true)
                                     ->afterStateUpdated(function ($state, callable $set, callable $get) {
                                         $this->recalculateTotals($set, $get);
                                     }),
@@ -190,7 +190,7 @@ class EditContract extends EditRecord
                                     ->visible(fn (Get $get) => $get('payment_type') === 'dp_monthly')
                                     ->numeric()
                                     ->default(0)
-                                    ->reactive()
+                                    ->live(onBlur: true)
                                     ->afterStateUpdated(function ($state, callable $set, callable $get) {
                                         $this->recalculateTotals($set, $get);
                                     }),

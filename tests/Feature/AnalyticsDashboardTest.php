@@ -7,6 +7,7 @@ use App\Helpers\Money;
 use App\Models\Advance;
 use App\Models\Expense;
 use App\Models\Invoice;
+use App\Models\Quotation;
 use App\Models\User;
 use App\Services\RealisasiService;
 use Filament\Facades\Filament;
@@ -288,6 +289,128 @@ class AnalyticsDashboardTest extends TestCase
     public function test_nominal_ringkas(): void
     {
         $this->assertSame(['Rp 950', 'Rp 950 rb', 'Rp 1 jt', 'Rp 12,4 jt', 'Rp 1,3 M'], array_map([Money::class, 'short'], [950, 950_000, 999_500, 12_400_000, 1_250_000_000]));
+    }
+
+    /** Setiap tab terbuka pada setiap periode, termasuk tanggal yang dikosongkan atau terbalik. */
+    public function test_semua_tab_terbuka_di_semua_periode(): void
+    {
+        $this->asAdmin();
+
+        foreach (['overview', 'revenue', 'expenses', 'transactions', 'pipeline', 'projects', 'assets'] as $tab) {
+            $page = Livewire::withQueryParams(['activeTab' => $tab])->test(AnalyticsDashboard::class)->assertOk();
+
+            foreach (['today', 'this_week', 'last_month', 'this_quarter', 'this_year', 'this_month'] as $range) {
+                $page->call('setDateRange', $range)->assertOk()->assertSet('dateRange', $range);
+            }
+
+            $page->set('dateFrom', '')->assertOk()->assertSet('dateRange', 'custom')->set('dateFrom', '2099-01-01')->assertOk();
+        }
+    }
+
+    /** Ringkasan, Pendapatan, dan Transaksi mengikuti periode; memindah uang ke Kas Kecil bukan uang keluar. */
+    public function test_ringkasan_pendapatan_dan_transaksi_mengikuti_periode(): void
+    {
+        $page    = $this->january2020();
+        $sari    = $this->employee('Sari');
+        $account = $this->account('bank');
+        $box     = $this->account(\App\Models\PaymentAccount::TYPE_KAS_KECIL);
+        $invoice = $this->invoice(['type_payment' => 'full_payment', 'status' => 'pending', 'date' => '2020-01-05']);
+
+        app(\App\Services\InvoicePayment::class)->pay($invoice, 5_000_000, $account, $sari, \Illuminate\Support\Carbon::parse('2020-01-10'));
+        $this->expense($sari, 'Transport', 300_000, 'Dibayarkan', '2020-01-12');
+        $move = \App\Models\Transaction::create(['payment_account_id' => $account->id, 'type' => 'out', 'amount' => 1_000_000, 'reference_type' => 'manual', 'category' => 'petty_cash', 'transaction_date' => '2020-01-11', 'description' => 'PETTY CASH']);
+        \App\Models\Transaction::create(['payment_account_id' => $box->id, 'type' => 'in', 'amount' => 1_000_000, 'reference_type' => 'transfer', 'reference_id' => $move->id, 'transaction_date' => '2020-01-11', 'description' => 'PETTY CASH']);
+
+        $overview = $page->getOverviewData();
+        $this->assertEquals([5_000_000, 0, 300_000, 300_000, 0], array_values($overview['money']));
+        $this->assertEquals(5_000_000, $overview['revenue']['period']);
+
+        $revenue = $page->getRevenueData();
+        $this->assertEquals(5_000_000, $revenue['stats']->period_revenue);
+        $this->assertEquals(20_000_000, $revenue['stats']->billed['amount']);
+        $this->assertSame([$invoice->id], $revenue['payments']->pluck('invoice.id')->all());
+
+        $bank = $page->getTransactionsData();
+        $this->assertEquals(['total_in' => 5_000_000, 'total_out' => 0, 'net' => 5_000_000], $bank['summary']);
+        $this->assertEqualsCanonicalizing(['Pembayaran invoice', 'Pindah ke Kas Kecil', 'Pindah dari rekening'], $bank['transactions']->pluck('kind')->all());
+        $this->assertEquals(1_000_000, $bank['accounts']->firstWhere('id', $box->id)->period_in);
+
+        $page->dateFrom = '2020-02-01';
+        $page->dateTo   = '2020-02-29';
+        $this->assertEquals([0, 0, 0, 0, 0], array_values($page->getOverviewData()['money']));
+    }
+
+    /** Nilai deal dari invoice (pelunasan tidak dihitung dua kali), atau quotation yang belum tertaut. */
+    public function test_pipeline_memakai_nilai_invoice_lalu_quotation(): void
+    {
+        $page   = $this->january2020();
+        $before = $page->getPipelineData();
+        $name   = 'PT Pipa ' . Str::random(5);
+        $billed = \App\Models\Deal::create(['nama_perusahaan' => $name, 'nama_pic' => 'A', 'status' => 'Dalam Tahap Project']);
+        \App\Models\Deal::create(['nama_perusahaan' => $name, 'nama_pic' => 'B', 'status' => 'Negosiasi']);
+
+        $dp = $this->invoice(['deal_id' => $billed->id, 'type_payment' => 'dp_50', 'status' => 'paid']);
+        $this->invoice(['deal_id' => $billed->id, 'type_payment' => 'final_payment', 'parent_invoice_id' => $dp->id, 'status' => 'pending']);
+        Quotation::create(['uuid' => '#TES/' . Str::random(6), 'nama_perusahaan' => $name, 'nama_pic' => 'B', 'status' => 'Pending', 'grand_total' => 7_000_000, 'date' => '2020-01-03']);
+
+        $after = $page->getPipelineData();
+        $this->assertEquals(20_000_000, $after['stages']['Dalam Tahap Project']['value'] - $before['stages']['Dalam Tahap Project']['value']);
+        $this->assertEquals(7_000_000, $after['stages']['Negosiasi']['value'] - $before['stages']['Negosiasi']['value']);
+        $this->assertEquals(7_000_000, $after['open_value'] - $before['open_value']);
+        $this->assertCount(1, $after['quotations']);
+    }
+
+    /** Status project = status deal, aset menurut kondisi Baru/Bekas; dulu keduanya selalu nol. */
+    public function test_project_dan_aset_memakai_status_yang_ada(): void
+    {
+        $this->asAdmin();
+        $page = $this->january2020();
+        $deal = fn (string $status) => \App\Models\Deal::create(['nama_perusahaan' => 'PT Proyek ' . Str::random(4), 'nama_pic' => 'A', 'status' => $status])->id;
+        $make = fn (string $status, string $from, string $to) => \App\Models\Project::create(['nama_project' => 'Proyek ' . Str::random(4), 'deal_id' => $deal($status), 'status' => $status, 'timeline_mulai' => $from, 'timeline_selesai' => $to])->id;
+
+        $before  = $page->getProjectsData();
+        $late    = $make('Dalam Tahap Project', '2019-11-01', '2019-12-01');
+        $done    = $make('Selesai', '2019-12-20', '2020-01-10');
+        $oldDone = $make('Selesai', '2019-10-01', '2019-11-01');
+        $future  = $make('Negosiasi', '2020-02-01', '2020-03-01');
+        $after   = $page->getProjectsData();
+        $ids     = $after['all']->pluck('project.id');
+
+        $this->assertSame([2, 1, 1, 1], [$after['total'] - $before['total'], $after['active'] - $before['active'], $after['late'] - $before['late'], $after['completed'] - $before['completed']]);
+        $this->assertTrue($ids->contains($late) && $ids->contains($done) && ! $ids->contains($oldDone) && ! $ids->contains($future));
+
+        $assets = $page->getAssetsData();
+        $make   = fn (array $attributes) => \App\Models\Asset::create($attributes + ['nama_barang' => 'Kamera', 'pembelian_dari' => 'Marketplace', 'kondisi' => 'Baru', 'harga_barang' => 4_000_000, 'tanggal_pembelian' => '2020-01-15', 'penanggung_jawab_id' => User::value('id')]);
+        $make([]);
+        $make(['kondisi' => 'Bekas', 'tanggal_pembelian' => '2019-01-15']);
+        $make(['tanggal_dilepas' => '2020-06-01']);
+        $now = $page->getAssetsData();
+
+        $this->assertSame([2, 1], [$now['total'] - $assets['total'], $now['bought']['count'] - $assets['bought']['count']]);
+        $this->assertSame(1, $now['by_condition']['Baru']['count'] - ($assets['by_condition']['Baru']['count'] ?? 0));
+    }
+
+    private function asAdmin(): void
+    {
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $admin = $this->employee('Admin');
+        $admin->assignRole('super_admin');
+        $this->actingAs($admin);
+    }
+
+    /** Januari 2020 dipakai supaya tidak bercampur dengan data lain. */
+    private function january2020(): AnalyticsDashboard
+    {
+        $page = app(AnalyticsDashboard::class);
+        $page->dateFrom = '2020-01-01';
+        $page->dateTo   = '2020-01-31';
+
+        return $page;
+    }
+
+    private function account(string $type): \App\Models\PaymentAccount
+    {
+        return \App\Models\PaymentAccount::create(['name' => 'Tes ' . Str::random(4), 'type' => $type, 'bank_name' => 'BCA', 'account_number' => (string) random_int(1000, 9999), 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
     }
 
     private function employee(string $name): User

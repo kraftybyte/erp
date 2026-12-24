@@ -3,6 +3,7 @@
 namespace App\Imports;
 
 use App\Models\Deal;
+use App\Models\Product;
 use Maatwebsite\Excel\Concerns\ToModel;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Concerns\WithValidation;
@@ -21,7 +22,8 @@ class DealImport implements ToModel, WithHeadingRow, WithValidation
             'telephone' => $row['telephone'] ?? null,
             'source' => $row['source'] ?? null,
             'alamat' => $row['alamat'] ?? null,
-            'NPWP' => $row['NPWP'] ?? null,
+            // Judul kolom dibaca pustaka Excel dalam huruf kecil.
+            'NPWP' => $row['npwp'] ?? null,
             'notes' => $row['notes'] ?? null,
             'status' => $row['status'] ?? null,
         ];
@@ -30,7 +32,7 @@ class DealImport implements ToModel, WithHeadingRow, WithValidation
 
         $deal = Deal::create($data);
 
-        if ($productId) {
+        if ($productId && Product::whereKey((int) $productId)->exists()) {
             $deal->product()->attach((int) $productId);
         }
 
@@ -42,11 +44,12 @@ class DealImport implements ToModel, WithHeadingRow, WithValidation
         return [
             'nama_pic' => 'required',
             'nama_perusahaan' => 'required',
-            'email' => 'nullable|email',
+            // "-" = tidak punya email.
+            'email' => ['nullable', fn ($attribute, $value, $fail) => trim((string) $value) === '-' || filter_var(trim((string) $value), FILTER_VALIDATE_EMAIL) ?: $fail("Email {$value} tidak benar.")],
             'telephone' => 'nullable',
             'source' => 'nullable',
             'alamat' => 'nullable',
-            'NPWP' => 'nullable',
+            'npwp' => 'nullable',
             'notes' => 'nullable',
             'status' => 'nullable',
             'product_id' => 'nullable|integer',

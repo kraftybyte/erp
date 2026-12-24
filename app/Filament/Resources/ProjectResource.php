@@ -165,7 +165,6 @@ class ProjectResource extends Resource
                                 ->label('Nama Perusahaan')
                                 ->maxLength(500)
                                 ->required()
-                                ->reactive()
                                 ->readonly() // Make the field read-only
                                 ->columnSpanFull(),
 
@@ -173,7 +172,6 @@ class ProjectResource extends Resource
                                 ->label('Alamat Perusahaan')
                                 ->maxLength(500)
                                 ->required()
-                                ->reactive()
                                 ->readonly() // Make the field read-only
                                 ->columnSpanFull(),
 
@@ -181,7 +179,6 @@ class ProjectResource extends Resource
                                 ->label('Nama PIC')
                                 ->maxLength(500)
                                 ->required()
-                                ->reactive()
                                 ->readonly() // Make the field read-only
                                 ->columnSpanFull(),
 
@@ -190,7 +187,6 @@ class ProjectResource extends Resource
                                 ->label('Catatan Informasi Klien')
                                 ->maxLength(500)
                                 // Terisi dari catatan client; boleh kosong bila client-nya tidak punya catatan.
-                                ->reactive()
                                 ->readonly() // Make the field read-only
                                 ->columnSpanFull(),
                         ])

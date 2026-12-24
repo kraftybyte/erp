@@ -38,6 +38,10 @@ class Deal extends Model
     {
         // Tautkan ke Perusahaan & PIC, dan selaraskan teks nama_perusahaan/nama_pic.
         static::saving(fn (Deal $deal) => app(CompanyDirectory::class)->syncDeal($deal));
+        // Email tidak wajib: kosong disimpan sebagai "-", dari form, convert, import, maupun otomatis.
+        static::saving(function (Deal $deal): void {
+            $deal->email = filled($deal->email) ? trim($deal->email) : '-';
+        });
     }
 
     public function company(): BelongsTo

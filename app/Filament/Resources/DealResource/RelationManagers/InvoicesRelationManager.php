@@ -152,8 +152,7 @@ use App\Filament\Resources\InvoiceResource;
             ->columnSpan(4)
             ->required()
             ->datalist(Product::query()->pluck('nama_layanan', 'id')->toArray())
-            ->live()
-            ->reactive()
+            ->live(onBlur: true)
             ->afterStateUpdated(function (Forms\Set $set, $state) {
                 if ($state) {
                     $product = Product::find($state);
@@ -167,12 +166,11 @@ use App\Filament\Resources\InvoiceResource;
             ->label(trans('filament-invoices::messages.invoices.columns.description'))
             ->columnSpan(8),
         Forms\Components\TextInput::make('qty')
-            ->live()
+            ->live(onBlur: true)
             ->columnSpan(2)
             ->label(trans('filament-invoices::messages.invoices.columns.qty'))
             ->default(1)
-            ->numeric()
-            ->reactive(),
+            ->numeric(),
         Forms\Components\TextInput::make('price')
             ->label(trans('filament-invoices::messages.invoices.columns.price'))
             ->columnSpan(3)

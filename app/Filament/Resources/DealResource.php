@@ -105,15 +105,9 @@ class DealResource extends Resource
                         }),
 
                     Forms\Components\TextInput::make('email')
-                        ->email()
+                        ->emailOrDash()
                         ->maxLength(255)
-                        // Dulu default '-', yang ditolak aturan email sehingga form tidak
-                        // bisa disimpan sebelum kolom ini dikosongkan. Kosong tetap disimpan '-'.
-                        ->dehydrateStateUsing(fn ($state) => blank($state) ? '-' : $state)
-                        ->rules([
-                            'nullable',
-                            'email',
-                        ]),
+                        ->default('-'),
 
                     Forms\Components\TextInput::make('telephone')
                         ->required()

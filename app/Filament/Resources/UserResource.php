@@ -112,7 +112,7 @@ class UserResource extends Resource
                                 Forms\Components\TextInput::make('username')
                                     ->required()
                                     ->maxLength(255)
-                                    ->live()
+                                    ->live(onBlur: true)
                                     ->rules(function ($record) {
                                         $userId = $record?->id;
                                         return $userId

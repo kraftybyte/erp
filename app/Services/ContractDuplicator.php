@@ -91,7 +91,7 @@ class ContractDuplicator
                 'client_name_full'       => $deal->nama_perusahaan,
                 'client_address'         => $deal->alamat,
                 'client_phone'           => $deal->telephone,
-                'client_email'           => $deal->email,
+                'client_email'           => \App\Helpers\ClientLabel::email($deal->email),
                 'client_signatory_name'  => $deal->nama_pic,
                 'client_signatory_title' => null,
             ]);

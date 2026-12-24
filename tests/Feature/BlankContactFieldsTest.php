@@ -50,7 +50,7 @@ class BlankContactFieldsTest extends TestCase
             ->assertHasNoFormErrors();
 
         $lead = Leads::where('nama_perusahaan', $company)->first();
-        $this->assertNull($lead->email);
+        $this->assertSame('-', $lead->email);
         $this->assertCount(0, $lead->product);
     }
 

@@ -267,8 +267,7 @@ class ExpenseResource extends Resource
                             ->prefix('Rp')
                             ->required()
                             ->minValue(0)
-                            ->reactive()
-                            ->debounce(500)
+                            ->live(onBlur: true)
                             ->afterStateUpdated(function ($state, callable $set, $get) {
                                 $set('subtotal', $state * ($get('quantity') ?? 1));
                                 $items = $get('../../items') ?? [];
@@ -281,7 +280,7 @@ class ExpenseResource extends Resource
                             ->default(1)
                             ->required()
                             ->minValue(1)
-                            ->reactive()
+                            ->live(onBlur: true)
                             ->afterStateUpdated(function ($state, callable $set, $get) {
                                 $set('subtotal', ($get('price') ?? 0) * $state);
                                 $items = $get('../../items') ?? [];

@@ -24,6 +24,12 @@ class ClientLabel
         return implode(' - ', array_filter([$pic, $company])) ?: '-';
     }
 
+    /** Email untuk dokumen: "-" (tidak punya email) menjadi kosong. */
+    public static function email(?string $email): ?string
+    {
+        return self::clean($email);
+    }
+
     public static function invoice(Invoice $invoice): string
     {
         return self::of($invoice->nama_pic, $invoice->nama_perusahaan);
