@@ -2,12 +2,15 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\Widget;
 use App\Models\FinancialAiReport;
 use Illuminate\Support\Facades\Artisan;
 
 class FinancialAnalyzer extends Widget
 {
+    use HasWidgetShield;
+
     protected static string $view = 'filament.widgets.financial-analyzer';
 
     protected static ?int $sort = 1;
@@ -16,11 +19,6 @@ class FinancialAnalyzer extends Widget
 
 
     public ?FinancialAiReport $report = null;
-
-    public static function canView(): bool
-    {
-        return true; // Enabled - AI Financial Analysis
-    }
 
 
     public function mount(): void

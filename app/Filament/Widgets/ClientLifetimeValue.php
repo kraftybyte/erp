@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\Deal;
 use App\Models\Quotation;
 use App\Models\Project;
@@ -10,13 +11,10 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class ClientLifetimeValue extends BaseWidget
 {
+    use HasWidgetShield;
+
     protected ?string $heading = 'Client Lifetime Value';
     protected int|string|array $columnSpan = 2;
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getCards(): array
     {

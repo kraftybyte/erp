@@ -2,11 +2,14 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\Widget;
 use Illuminate\Support\Facades\Auth;
 
 class GreetingWidget extends Widget
 {
+    use HasWidgetShield;
+
     protected static string $view = 'filament.widgets.greeting-widget';
     protected int|string|array $columnSpan = [
     'default' => 'full',

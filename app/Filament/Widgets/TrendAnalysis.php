@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\Leads;
 use App\Models\Deal;
 use App\Models\Invoice;
@@ -12,13 +13,10 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class TrendAnalysis extends BaseWidget
 {
+    use HasWidgetShield;
+
     protected ?string $heading = 'Trend Analysis';
     protected int|string|array $columnSpan = 2;
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getCards(): array
     {

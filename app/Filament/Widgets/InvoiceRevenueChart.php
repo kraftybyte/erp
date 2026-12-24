@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Support\Carbon;
 use App\Models\Invoice;
@@ -9,16 +10,13 @@ use Illuminate\Support\Facades\DB;
 
 class InvoiceRevenueChart extends ChartWidget
 {
+    use HasWidgetShield;
+
     protected static ?string $heading = 'Grafik Pendapatan Bulanan';
     protected int|string|array $columnSpan = 3;
 
     public ?string $filter = '12months';
 
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     // =========================
     // CHART CONFIG

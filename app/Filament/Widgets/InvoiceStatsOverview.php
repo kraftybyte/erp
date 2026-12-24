@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 use Illuminate\Support\Carbon;
@@ -11,6 +12,8 @@ use Illuminate\Support\HtmlString;
 
 class InvoiceStatsOverview extends BaseWidget
 {
+    use HasWidgetShield;
+
     
  protected int | string | array $columnSpan = [
     'default' => 1,
@@ -74,11 +77,6 @@ class InvoiceStatsOverview extends BaseWidget
                 ->descriptionIcon('heroicon-m-exclamation-circle')
                 ->color('danger'),
         ];
-    }
-
-    public static function canView(): bool
-    {
-        return true;
     }
 
     // =========================

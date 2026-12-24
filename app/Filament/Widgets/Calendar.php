@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Illuminate\Support\Collection;
 use Guava\Calendar\Widgets\CalendarWidget;
 use App\Models\Event as AppEvent;
@@ -9,6 +10,8 @@ use App\Settings\GeneralSettings;
 
 class Calendar extends CalendarWidget
 {
+    use HasWidgetShield;
+
     protected int | string | array $columnSpan = 'full';
     protected ?string $locale = 'id';
     protected static ?int $sort = 2;

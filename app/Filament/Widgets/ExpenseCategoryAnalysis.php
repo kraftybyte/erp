@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\Expense;
 use Carbon\Carbon;
 use Filament\Widgets\StatsOverviewWidget\Card;
@@ -9,13 +10,10 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class ExpenseCategoryAnalysis extends BaseWidget
 {
+    use HasWidgetShield;
+
     protected ?string $heading = 'Expense Analysis';
     protected int|string|array $columnSpan = 2;
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getCards(): array
     {

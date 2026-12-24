@@ -63,6 +63,13 @@ return [
     |--------------------------------------------------------------------------
     */
 
+    // Izin tambahan milik ERP; label bawaan lainnya digabung dari paket Shield.
+    'resource_permission_prefixes_labels' => [
+        'view_all'    => 'Lihat Data Semua Orang',
+        'approve'     => 'Setujui / Tolak',
+        'view_profit' => 'Lihat Laba & Biaya',
+    ],
+
     // 'resource_permission_prefixes_labels' => [
     //     'view' => 'View',
     //     'view_any' => 'View Any',

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\PaymentAccount;
 use App\Models\Transaction;
 use Carbon\Carbon;
@@ -10,12 +11,9 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class BudgetUtilization extends BaseWidget
 {
-    protected int|string|array $columnSpan = 2;
+    use HasWidgetShield;
 
-    public static function canView(): bool
-    {
-        return true;
-    }
+    protected int|string|array $columnSpan = 2;
 
     protected function getCards(): array
     {

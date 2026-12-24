@@ -2,11 +2,14 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\ChartWidget;
 use App\Models\Invoice;
 
 class InvoiceStatusChart extends ChartWidget
 {
+    use HasWidgetShield;
+
     protected static ?string $heading = 'Distribusi Status Invoice';
     protected int|string|array $columnSpan = 1;
 
@@ -43,11 +46,6 @@ class InvoiceStatusChart extends ChartWidget
             'labels' => ['Paid', 'Pending', 'Cancelled', 'Draft'],
         ];
     }
-
-    public static function canView(): bool
-{
-    return true;
-}
 
 
     protected function getType(): string

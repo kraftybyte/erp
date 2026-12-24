@@ -32,8 +32,6 @@ use ZipArchive;
  */
 class FakturCollector
 {
-    public const ROLES = ProjectProfit::ROLES;
-
     private const MONEY = '#,##0';
 
     public function __construct(private FinanceOverview $overview) {}

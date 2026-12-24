@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -9,16 +10,13 @@ use App\Models\Expense;
 
 class TopExpensesChart extends ChartWidget
 {
+    use HasWidgetShield;
+
     protected static ?string $heading = 'Top 15 Expense Terbesar (Smart Category - Rata-rata)';
     public ?string $filter = 'month';
 
     protected int|string|array $columnSpan = 'full';
 
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
 
     // =========================

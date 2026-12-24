@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -9,18 +10,12 @@ use App\Models\Advance;
 
 class TopAdvancesChart extends ChartWidget
 {
+    use HasWidgetShield;
+
     protected static ?string $heading = 'Top 15 Advance Terbesar (Smart Category - Rata-rata)';    
     protected int|string|array $columnSpan = 'full';
 
     public ?string $filter = 'month';
-
-    // =========================
-    // VISIBILITY
-    // =========================
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getHeight(): string
     {

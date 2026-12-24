@@ -17,6 +17,6 @@ class ListPurchaseRequests extends ListRecords
         ];
     }
 
-    // Pembatasan baris (selain Director/Finance hanya melihat miliknya)
-    // ada di PurchaseRequestResource::table().
+    // Pembatasan baris (tanpa izin view_all_purchase::request hanya miliknya)
+    // ada di PurchaseRequestResource::getEloquentQuery().
 }

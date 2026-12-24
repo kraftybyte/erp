@@ -1,5 +1,6 @@
 <?php
 namespace App\Filament\Widgets;
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\Task;
 use Filament\Widgets\Widget;
 use Illuminate\Support\Facades\Auth;
@@ -7,6 +8,8 @@ use Carbon\Carbon;
 
 class TaskTodayWidget extends Widget
 {
+    use HasWidgetShield;
+
     protected static ?int $sort = 1;
     protected static string $view = 'filament.widgets.task-today-widget';
     protected int|string|array $columnSpan = [
@@ -93,7 +96,7 @@ class TaskTodayWidget extends Widget
         $user  = Auth::user();
         $today = Carbon::today();
 
-        $query = $user->hasRole(['Director', 'Finance', 'super_admin'])
+        $query = $user->can('view_all_task')
             ? Task::query()
             : Task::query()->whereHas('users', fn ($q) => $q->where('users.id', $user->id));
 
@@ -166,11 +169,6 @@ class TaskTodayWidget extends Widget
     public function countAll(): int     { return $this->counts['all']; }
     public function countPending(): int { return $this->counts['pending']; }
     public function countDone(): int    { return $this->counts['done']; }
-
-    public static function canView(): bool
-    {
-        return Auth::check();
-    }
 
     protected function getPollingInterval(): ?string
     {

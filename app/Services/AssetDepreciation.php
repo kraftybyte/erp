@@ -22,8 +22,6 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
  */
 class AssetDepreciation
 {
-    public const ROLES = ['Director', 'Finance', 'super_admin'];
-
     public const GROUPS = [
         'kelompok_1'              => ['label' => 'Kelompok 1 (4 tahun)', 'years' => 4, 'hint' => 'komputer, laptop, monitor, printer, kamera, HP, peralatan kecil'],
         'kelompok_2'              => ['label' => 'Kelompok 2 (8 tahun)', 'years' => 8, 'hint' => 'furnitur dan peralatan kantor dari logam, AC, kendaraan'],
@@ -41,7 +39,7 @@ class AssetDepreciation
 
     public static function visibleTo(?User $user): bool
     {
-        return (bool) $user?->hasRole(self::ROLES);
+        return (bool) $user?->can('view_all_asset');
     }
 
     public static function groupOptions(): array

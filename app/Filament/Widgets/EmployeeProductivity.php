@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\User;
 use App\Models\Task;
 use Carbon\Carbon;
@@ -10,13 +11,10 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class EmployeeProductivity extends BaseWidget
 {
+    use HasWidgetShield;
+
     protected ?string $heading = 'Employee Productivity';
     protected int|string|array $columnSpan = 2;
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getCards(): array
     {
