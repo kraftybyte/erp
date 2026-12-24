@@ -112,14 +112,14 @@ class ManagementAlerts
             match ($evaluation['status']) {
                 'exact_match' => '✅ Pas dengan dana yang cair: siap diselesaikan.',
                 'unpaid'      => '💳 Bayar paralel: realisasi ' . $this->rupiah($evaluation['unpaid']) . ' belum dibayar ke pengaju (dibayar ' . $this->rupiah($advance->paid) . ').',
-                'over_run'    => '⚠️ Melebihi ' . $this->rupiah($evaluation['overrun']) . ($advance->overrun_approved_by ? ' (sudah disetujui).' : ': perlu persetujuan kelebihan.'),
+                'over_run'    => '⚠️ Melebihi ' . $this->rupiah($evaluation['overrun']) . ($advance->overrunCleared() ? '.' : ': perlu persetujuan kelebihan.'),
                 default       => '⏳ Sisa ' . $this->rupiah($evaluation['remaining']) . '.',
             },
         ];
 
         $actions = [[['text' => '🔎 Detail & verifikasi', 'callback_data' => "rlz:open:{$advance->id}"]]];
 
-        if ($evaluation['status'] === 'over_run' && ! $advance->overrun_approved_by) {
+        if ($evaluation['status'] === 'over_run' && ! $advance->overrunCleared()) {
             $actions[] = [['text' => '✅ Setujui kelebihan', 'callback_data' => "rlz:over:{$advance->id}"]];
         } elseif ($this->realisasi->isReadyToClose($advance)) {
             $actions[] = [['text' => '🏁 Selesaikan advance', 'callback_data' => "rlz:fin:{$advance->id}"]];

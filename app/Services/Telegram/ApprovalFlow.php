@@ -262,7 +262,7 @@ class ApprovalFlow
         $rows = [];
 
         if ($advance->status !== Advance::STATUS_SELESAI) {
-            if ($evaluation['status'] === 'over_run' && ! $advance->overrun_approved_by) {
+            if ($evaluation['status'] === 'over_run' && ! $advance->overrunCleared()) {
                 $rows[] = [['text' => '✅ Setujui kelebihan ' . $this->rupiah($evaluation['overrun']), 'callback_data' => "rlz:over:{$advance->id}"]];
             }
 

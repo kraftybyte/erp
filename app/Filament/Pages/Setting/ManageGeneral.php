@@ -8,6 +8,7 @@ use App\Services\FileService;
 use App\Settings\GeneralSettings;
 use Filament\Forms;
 use Filament\Forms\Get;
+use App\Services\KasKecil;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Pages\SettingsPage;
@@ -445,7 +446,7 @@ class ManageGeneral extends SettingsPage
                                         Forms\Components\Toggle::make('kas_kecil_nota')
                                             ->label('Nota langsung memotong rekening')
                                             ->live()
-                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari rekening di bawah ini pada tanggal struk. Plafon hanya acuan: nota yang melebihinya tetap masuk dan memotong tanpa persetujuan. Bila mutasinya dicatat, potongan yang sama dikaitkan, tidak dipotong dua kali. Bila dimatikan, nota yang sudah memotong tetap mengikuti rekeningnya.'),
+                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari rekening di bawah ini pada tanggal struk. Plafon hanya acuan: nota yang melebihinya tetap masuk dan memotong tanpa persetujuan. Advance lama yang dibayar di depan: hanya kelebihan notanya yang memotong, juga yang sudah ada saat setting ini disimpan. Bila mutasinya dicatat, potongan yang sama dikaitkan, tidak dipotong dua kali. Bila dimatikan, nota yang sudah memotong tetap mengikuti rekeningnya.'),
                                         Forms\Components\Select::make('nota_account_id')
                                             ->label('Rekening yang dipotong')
                                             ->options(fn () => PaymentAccount::active()->notKasKecil()->orderBy('name')->pluck('name', 'id'))
@@ -668,6 +669,7 @@ class ManageGeneral extends SettingsPage
             $settings = app(static::getSettings());
             $settings->fill($data);
             $settings->save();
+            $cut = KasKecil::syncUpfront();
 
             $fileService = new FileService;
             $fileService->writeFile($this->themePath, $data['theme-editor'] ?? '');
@@ -675,6 +677,7 @@ class ManageGeneral extends SettingsPage
 
             Notification::make()
                 ->title('Settings updated.')
+                ->body($cut ? "{$cut} advance lama: kelebihan notanya sudah memotong rekening." : null)
                 ->success()
                 ->send();
 

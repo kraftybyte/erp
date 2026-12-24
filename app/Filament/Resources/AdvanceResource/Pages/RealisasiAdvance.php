@@ -145,7 +145,7 @@ class RealisasiAdvance extends Page
     protected function getHeaderActions(): array
     {
         $over      = fn () => $this->status === 'over_run';
-        $approved  = fn () => (bool) $this->record->overrun_approved_by;
+        $approved  = fn () => $this->record->overrunCleared();
         $financeOk = fn () => $this->isFinance() && AdvanceParallel::isOpen($this->record);
 
         return [
@@ -271,7 +271,7 @@ class RealisasiAdvance extends Page
                 'color' => 'success', 'title' => 'Realisasi pas dengan advance',
                 'body'  => 'Tidak ada sisa maupun kelebihan. Finance tinggal menyelesaikan advance ini.',
             ],
-            $this->status === 'over_run' && $this->record->overrun_approved_by => [
+            $this->status === 'over_run' && $this->record->overrunCleared() => [
                 'color' => 'success', 'title' => 'Kelebihan ' . $rupiah($this->remaining) . ' sudah disetujui',
                 'body'  => 'Finance tinggal menyelesaikan advance ini.',
             ],
