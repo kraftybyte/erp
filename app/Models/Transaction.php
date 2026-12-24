@@ -20,6 +20,8 @@ class Transaction extends Model
     const REFERENCE_INVOICE = 'invoice';
     const REFERENCE_MANUAL = 'manual';
     const REFERENCE_DEPOSIT = 'deposit';
+    // Uang masuk Kas Kecil dari rekening lain (reference_id = transaksi keluar asalnya): bukan pemasukan.
+    const REFERENCE_TRANSFER = 'transfer';
 
     protected $fillable = [
         'payment_account_id',
@@ -66,6 +68,13 @@ class Transaction extends Model
     public function scopeIn($query)
     {
         return $query->where('type', self::TYPE_IN);
+    }
+
+    /** Tanpa pindah uang antar rekening sendiri (petty cash ke Kas Kecil), kedua sisinya. */
+    public function scopeExternal($query)
+    {
+        return $query->where(fn ($query) => $query->whereNull('reference_type')->orWhere('reference_type', '!=', self::REFERENCE_TRANSFER))
+            ->whereNotIn('id', \App\Services\KasKecil::transferSources());
     }
 
     public function scopeOut($query)

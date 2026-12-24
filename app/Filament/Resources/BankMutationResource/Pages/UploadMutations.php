@@ -91,7 +91,7 @@ class UploadMutations extends Page
                     ->required(),
                 Forms\Components\Select::make('payment_account_id')
                     ->label('Rekening')
-                    ->options(fn () => PaymentAccount::active()->orderBy('name')->get()
+                    ->options(fn () => PaymentAccount::active()->notKasKecil()->orderBy('name')->get()
                         ->mapWithKeys(fn (PaymentAccount $account) => [$account->id => "{$account->name} · {$account->bank_name} {$account->account_number}"]))
                     ->placeholder('Sesuai nomor rekening di mutasi'),
             ])

@@ -277,7 +277,7 @@ class BankStatementFlow
 
     private function askAccount(int|string $chatId, ?string $number): void
     {
-        $accounts = PaymentAccount::active()->orderBy('name')->get();
+        $accounts = PaymentAccount::active()->notKasKecil()->orderBy('name')->get();
 
         if ($accounts->isEmpty()) {
             $this->telegram->sendMessage($chatId, 'Belum ada rekening aktif di ERP. Tambahkan dulu di menu Rekening, lalu kirim ulang mutasinya.');

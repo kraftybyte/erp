@@ -57,6 +57,25 @@ class PaymentAccountResource extends Resource
                             ->label('Aktif')
                             ->default(true),
 
+                        Forms\Components\Select::make('type')
+                            ->label('Jenis')
+                            ->options([
+                                PaymentAccount::TYPE_BANK      => 'Rekening bank / kas',
+                                PaymentAccount::TYPE_KAS_KECIL => 'Kas Kecil (petty cash satu pemegang)',
+                            ])
+                            ->default(PaymentAccount::TYPE_BANK)
+                            ->selectablePlaceholder(false)
+                            ->live()
+                            ->helperText('Kas Kecil: transfer petty cash dari mutasi bank masuk ke sini (pindah uang, bukan pengeluaran).'),
+
+                        Forms\Components\TextInput::make('account_holder')
+                            ->label('Pemegang')
+                            ->placeholder('Nama pemegang petty cash')
+                            ->helperText('Dicocokkan dengan nama di berita transfer petty cash.')
+                            ->required()
+                            ->maxLength(255)
+                            ->visible(fn (Forms\Get $get) => $get('type') === PaymentAccount::TYPE_KAS_KECIL),
+
                         Forms\Components\Textarea::make('notes')
                             ->label('Catatan')
                             ->placeholder('Catatan tambahan...')
@@ -65,6 +84,7 @@ class PaymentAccountResource extends Resource
 
                 Forms\Components\Section::make('Detail Bank')
                     ->description('Kosongkan jika ini adalah akun Cash')
+                    ->visible(fn (Forms\Get $get) => $get('type') !== PaymentAccount::TYPE_KAS_KECIL)
                     ->schema([
                         Forms\Components\TextInput::make('bank_name')
                             ->label('Nama Bank')
@@ -124,9 +144,9 @@ class PaymentAccountResource extends Resource
                 Tables\Columns\TextColumn::make('bank_name')
                     ->label('Bank')
                     ->sortable()
-                    ->formatStateUsing(fn($state) => $state ?: '-')
+                    ->state(fn (PaymentAccount $record) => $record->isKasKecil() ? 'Kas Kecil · ' . ($record->account_holder ?: '-') : ($record->bank_name ?: '-'))
                     ->badge()
-                    ->color('info'),
+                    ->color(fn (PaymentAccount $record) => $record->isKasKecil() ? 'warning' : 'info'),
 
                 Tables\Columns\TextColumn::make('account_number')
                     ->label('No. Rekening')

@@ -65,7 +65,8 @@ class TrendEngine
 
     public static function cash(ReportPeriod $period, string $type, ?string $reference = null): float
     {
-        return round((float) $period->apply(Transaction::query()->where('type', $type), 'transaction_date')
+        // Pindah uang ke Kas Kecil bukan uang masuk/keluar.
+        return round((float) $period->apply(Transaction::query()->external()->where('type', $type), 'transaction_date')
             ->when($reference, fn ($query) => $query->where('reference_type', $reference))
             ->sum('amount'), 2);
     }

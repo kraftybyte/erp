@@ -330,6 +330,11 @@ class AnalyticsDashboard extends Page
         $bankOut  = MoneyFlow::bankOutLines($range);
         $unproven = $range->apply(\App\Models\UnprovenPayment::unresolved(), 'mutation_date')->get(['mutation_date', 'amount'])
             ->map(fn ($row) => ['date' => $row->mutation_date?->toDateString(), 'amount' => (float) $row->amount]);
+        // Saldo Kas Kecil di akhir tiap bulan (semua pemegang), bila sudah ada Kas Kecil.
+        $boxes    = PaymentAccount::kasKecil()->get(['id', 'initial_balance']);
+        $boxMoves = $boxes->isEmpty() ? collect() : Transaction::whereIn('payment_account_id', $boxes->pluck('id'))
+            ->whereDate('transaction_date', '<=', $to->endOfMonth()->toDateString())
+            ->get(['type', 'amount', 'transaction_date']);
         $current  = $lines->filter(fn (array $line) => $period->contains($line['date']))->values();
         $expense  = (float) $current->where('type', 'expense')->sum('amount');
         $advance  = (float) $current->where('type', 'advance')->sum('amount');
@@ -343,7 +348,7 @@ class AnalyticsDashboard extends Page
         $categories = $this->shares($current->map(fn (array $line) => ['label' => $line['category'], 'amount' => $line['amount']]), $spent);
 
         // Per bulan: masuk, keluar rekening vs nota, dan mutasi keluar yang belum ada buktinya.
-        $trend = collect(range($months - 1, 0))->map(function (int $back) use ($to, $lines, $inLines, $bankOut, $unproven) {
+        $trend = collect(range($months - 1, 0))->map(function (int $back) use ($to, $lines, $inLines, $bankOut, $unproven, $boxes, $boxMoves) {
             $month = $to->startOfMonth()->subMonthsNoOverflow($back);
             $range = ReportPeriod::between($month, $month->endOfMonth());
             $in    = fn ($rows) => $rows->filter(fn (array $row) => $range->contains($row['date']));
@@ -356,6 +361,9 @@ class AnalyticsDashboard extends Page
                 'bank_out'        => (float) $in($bankOut)->sum('amount'),
                 'unproven'        => $in($unproven)->count(),
                 'unproven_amount' => (float) $in($unproven)->sum('amount'),
+                'kas_kecil'       => $boxes->isEmpty() ? null : (float) $boxes->sum('initial_balance') + (float) $boxMoves
+                    ->filter(fn (Transaction $move) => $move->transaction_date->lte($month->endOfMonth()))
+                    ->sum(fn (Transaction $move) => $move->type === Transaction::TYPE_IN ? (float) $move->amount : -(float) $move->amount),
             ];
         })->filter(fn (array $month) => $month['in'] > 0 || $month['out'] > 0 || $month['bank_out'] > 0 || $month['unproven'] > 0)->values();
 
@@ -563,11 +571,12 @@ class AnalyticsDashboard extends Page
 
         $accounts = PaymentAccount::active()->with('transactions')->get();
 
+        // Pindah uang ke Kas Kecil tidak dihitung masuk/keluar.
+        $sum = fn (string $type) => (float) Transaction::external()->whereBetween('transaction_date', [$startDate, $endDate])->where('type', $type)->sum('amount');
         $summary = [
-            'total_in' => Transaction::whereBetween('transaction_date', [$startDate, $endDate])->where('type', 'in')->sum('amount'),
-            'total_out' => Transaction::whereBetween('transaction_date', [$startDate, $endDate])->where('type', 'out')->sum('amount'),
-            'net' => Transaction::whereBetween('transaction_date', [$startDate, $endDate])->where('type', 'in')->sum('amount')
-                - Transaction::whereBetween('transaction_date', [$startDate, $endDate])->where('type', 'out')->sum('amount'),
+            'total_in' => $sum('in'),
+            'total_out' => $sum('out'),
+            'net' => $sum('in') - $sum('out'),
         ];
 
         return [
