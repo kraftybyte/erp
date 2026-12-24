@@ -206,9 +206,8 @@ if ($waiting->isNotEmpty()) {
 
 // =====================================================================
 // Analytics: angka advance & expense dicocokkan dengan daftar Expense,
-// daftar Advance, dan uang keluar rekening. Overview menghitung menurut
-// tanggal pengajuan (semua status); tab Advance & Expense menurut tanggal
-// bon (tanpa yang ditolak, advance = item realisasi).
+// daftar Advance, dan uang keluar rekening. Uang keluar menurut tanggal bon
+// (tanpa yang ditolak, advance = item realisasi); pendapatan menurut tanggal bayar.
 // =====================================================================
 $section('Analytics: advance & expense dicocokkan');
 try {
@@ -220,7 +219,7 @@ try {
         [$from, $to] = [$dashboard->dateFrom, $dashboard->dateTo];
         $overview    = $dashboard->getOverviewData();
         $report      = $dashboard->getSpendingReport();
-        $spent       = $report['cards'][0];
+        $spent       = $report['cards'][1]; // Uang keluar
 
         $expenses = \App\Models\Expense::whereDate('submission_date', '>=', $from)->whereDate('submission_date', '<=', $to)->get(['id', 'status', 'amount', 'paid']);
         $advances = Advance::whereDate('submission_date', '>=', $from)->whereDate('submission_date', '<=', $to)->get(['id', 'status', 'amount', 'paid']);
@@ -234,7 +233,7 @@ try {
 
         $notRejected = $expenses->where('status', '!=', 'Ditolak');
         echo "-- {$title} ({$from} s/d {$to})\n"
-            . '   Overview (tgl pengajuan, semua status): expense ' . $rupiah($overview['expenses']['period']) . ' · advance ' . $rupiah($overview['advances']['period']) . "\n"
+            . '   Pendapatan diterima (tgl bayar invoice): ' . $rupiah($overview['revenue']['period']) . "\n"
             . '   Tab Advance & Expense (tgl bon): ' . $rupiah($spent['value']) . ' = ' . $spent['note'] . "\n"
             . "   Daftar Expense (filter tanggal): {$expenses->count()} dok " . $rupiah($expenses->sum('amount')) . ' · tanpa ditolak ' . $rupiah($notRejected->sum('amount')) . "\n"
             . '      ' . ($expenses->isEmpty() ? '-' : $sumBy($expenses, 'status')) . "\n"

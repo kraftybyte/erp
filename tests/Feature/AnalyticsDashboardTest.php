@@ -25,24 +25,72 @@ class AnalyticsDashboardTest extends TestCase
 {
     use DatabaseTransactions;
 
-    public function test_pendapatan_dan_tagihan_sebesar_yang_ditagih(): void
+    /**
+     * Pendapatan = uang yang diterima dari invoice menurut tanggal bayar,
+     * termasuk bayar sebagian; bukan nilai invoice lunas menurut tanggal dibuat.
+     * Belum dibayar = sisa tagihan (DP sebesar DP-nya, pelunasan harga penuh − DP).
+     */
+    public function test_pendapatan_dari_uang_diterima_dan_sisa_tagihan(): void
     {
-        $page   = app(AnalyticsDashboard::class);
-        $before = $page->getRevenueData();
+        $page     = app(AnalyticsDashboard::class);
+        $before   = $page->getRevenueData();
         $overview = $page->getOverviewData()['revenue'];
+        $account  = \App\Models\PaymentAccount::create(['name' => 'Rekening Tes ' . Str::random(4), 'bank_name' => 'BCA', 'account_number' => '3', 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
+        $pay      = app(\App\Services\InvoicePayment::class);
+        $by       = User::first();
 
-        $dp = $this->invoice(['type_payment' => 'dp_50', 'paid' => 10_000_000, 'status' => 'paid']);
+        // DP Rp 10 jt dibayar bulan lalu; pelunasan Rp 10 jt lewat jatuh tempo.
+        $dp = $this->invoice(['type_payment' => 'dp_50', 'status' => 'pending']);
+        $pay->pay($dp, 10_000_000, $account, $by, now()->subMonthNoOverflow()->startOfMonth());
         $this->invoice(['type_payment' => 'final_payment', 'parent_invoice_id' => $dp->id, 'status' => 'pending', 'due_date' => now()->subDays(3)->toDateString()]);
-        $this->invoice(['type_payment' => 'full_payment', 'grand_total' => 4_000_000, 'subtotal' => 4_000_000, 'status' => 'paid']);
+        // Invoice Rp 4 jt baru dibayar Rp 1,5 jt hari ini.
+        $partial = $this->invoice(['type_payment' => 'full_payment', 'grand_total' => 4_000_000, 'subtotal' => 4_000_000, 'status' => 'pending']);
+        $pay->pay($partial, 1_500_000, $account, $by, now());
+        // Lunas tanpa uang masuk (data lama) bukan pendapatan yang diterima.
+        $this->invoice(['type_payment' => 'full_payment', 'paid' => 20_000_000, 'status' => 'paid']);
 
         $after = $page->getRevenueData();
+        $delta = fn (string $key) => $after['stats']->{$key} - $before['stats']->{$key};
 
-        $this->assertEqualsWithDelta(14_000_000, $after['stats']->total_revenue - $before['stats']->total_revenue, 1, 'DP Rp 10 jt + full Rp 4 jt.');
-        $this->assertEqualsWithDelta(10_000_000, $after['stats']->pending_total - $before['stats']->pending_total, 1, 'Pelunasan Rp 20 jt − DP Rp 10 jt.');
-        $this->assertEqualsWithDelta(10_000_000, $after['stats']->overdue_total - $before['stats']->overdue_total, 1);
-        $this->assertSame(1, $after['stats']->overdue_count - $before['stats']->overdue_count);
-        $this->assertEqualsWithDelta(14_000_000, $after['distribution']->paid - $before['distribution']->paid, 1);
-        $this->assertEqualsWithDelta(14_000_000, $page->getOverviewData()['revenue']['all_time'] - $overview['all_time'], 1);
+        $this->assertEqualsWithDelta(11_500_000, $delta('total_revenue'), 1, 'DP 10 jt + bayar sebagian 1,5 jt.');
+        $this->assertEqualsWithDelta(1_500_000, $delta('current_month_revenue'), 1, 'DP dibayar bulan lalu.');
+        $this->assertEqualsWithDelta(12_500_000, $delta('pending_total'), 1, 'Pelunasan 10 jt + sisa 2,5 jt.');
+        $this->assertSame(2, $delta('pending_count'));
+        $this->assertEqualsWithDelta(10_000_000, $delta('overdue_total'), 1);
+        $this->assertSame(1, $delta('overdue_count'));
+        $this->assertSame(1, $after['distribution']->partial_count - $before['distribution']->partial_count);
+        $this->assertEqualsWithDelta(11_500_000, $page->getOverviewData()['revenue']['all_time'] - $overview['all_time'], 1);
+        $this->assertEqualsWithDelta(12_500_000, $page->getOverviewData()['revenue']['pending'] - $overview['pending'], 1);
+
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $admin = $this->employee('Admin');
+        $admin->assignRole('super_admin');
+        $this->actingAs($admin);
+        Livewire::withQueryParams(['activeTab' => 'revenue'])->test(AnalyticsDashboard::class)
+            ->assertSee('Pendapatan diterima (semua)')->assertSee('Belum dibayar')->assertSee('Partial');
+        Livewire::test(AnalyticsDashboard::class)->assertSee('Pendapatan diterima (semua)');
+        Livewire::test(\App\Filament\Pages\PaymentDashboard::class)->assertSee('Bulan ini, dari nota');
+    }
+
+    /** Payment Dashboard memakai aturan uang keluar yang sama: nota, bukan plafon advance; yang ditolak tidak. */
+    public function test_payment_dashboard_uang_keluar_dari_nota(): void
+    {
+        $dash = app(\App\Filament\Pages\PaymentDashboard::class);
+        $dash->loadData();
+        [$in, $out] = [$dash->totalInThisMonth, $dash->totalOutThisMonth];
+        $sari = $this->employee('Sari');
+
+        Advance::create(['user_id' => $sari->id, 'submission_date' => today()->toDateString(), 'category' => 'Produksi', 'amount' => 50_000_000, 'paid' => 0, 'status' => Advance::STATUS_DISETUJUI]);
+        $this->expense($sari, 'Transport', 300_000, 'Dibayarkan', today()->toDateString());
+        $this->expense($sari, 'Transport', 9_000_000, 'Ditolak', today()->toDateString());
+        $account = \App\Models\PaymentAccount::create(['name' => 'Rekening Tes ' . Str::random(4), 'bank_name' => 'BCA', 'account_number' => '4', 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
+        \App\Models\Transaction::create(['payment_account_id' => $account->id, 'type' => 'in', 'amount' => 100_000, 'reference_type' => 'advance_return', 'transaction_date' => today()->toDateString(), 'description' => 'Tes']);
+
+        $dash->loadData();
+
+        $this->assertEqualsWithDelta(300_000, $dash->totalOutThisMonth - $out, 1);
+        $this->assertEqualsWithDelta(0, $dash->totalInThisMonth - $in, 1, 'Sisa advance yang dikembalikan bukan pemasukan.');
+        $this->assertEqualsWithDelta($dash->totalOutThisMonth, $dash->monthlyStats->last()['out'], 1);
     }
 
     /**
