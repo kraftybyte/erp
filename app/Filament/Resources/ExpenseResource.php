@@ -99,8 +99,8 @@ class ExpenseResource extends Resource
             ->options(fn () => KasKecil::options())
             // Kas Kecil yang sudah dinonaktifkan tetap terbaca di expense lamanya.
             ->getOptionLabelUsing(fn ($value) => KasKecil::find($value)?->name)
-            ->placeholder('Transfer langsung dari rekening bank')
-            ->helperText('Kas Kecil dipotong begitu expense disetujui dan notanya ada, pada tanggal struknya.');
+            ->placeholder('Dibayar terpisah, tidak dipotong otomatis')
+            ->helperText('Rekening ini dipotong begitu expense disetujui dan notanya ada, pada tanggal struknya.');
     }
 
     public static function table(Table $table): Table

@@ -257,7 +257,10 @@ class KasKecilNotaTest extends TestCase
         $this->assertBalance(9_990_000);
 
         $this->actingAs($this->user('super_admin'));
-        Livewire::test(ManageGeneral::class)->assertFormSet(['kas_kecil_nota' => true]);
+        $bank = $this->account('Bank Potong', PaymentAccount::TYPE_BANK, 'PT');
+        Livewire::test(ManageGeneral::class)->assertFormSet(['kas_kecil_nota' => true])->fillForm(['nota_account_id' => $bank->id])->call('save')->assertHasNoFormErrors();
+        app()->forgetInstance(GeneralSettings::class);
+        $this->assertSame($bank->id, KasKecil::bankAccount()?->id);
     }
 
     /** Transfer bank yang cocok dengan nota: potongannya pindah dari Kas Kecil ke bank, tanggal nota tetap. */
@@ -348,6 +351,65 @@ class KasKecilNotaTest extends TestCase
         $this->assertNull($item->fresh()->bank_account_id);
     }
 
+    /** Tanpa Kas Kecil: nota memotong rekening bank yang dipilih, dan mutasinya tidak memotong lagi. */
+    public function test_nota_memotong_rekening_bank_langsung_tanpa_kas_kecil(): void
+    {
+        $this->box->update(['is_active' => false]);
+        $bank  = $this->account('Bank Potong', PaymentAccount::TYPE_BANK, 'PT');
+        $other = $this->account('Bank Lain', PaymentAccount::TYPE_BANK, 'PT');
+        $this->setting(true, $bank->id);
+        $saldo = fn (int $expected, ?PaymentAccount $account = null) => $this->assertEqualsWithDelta($expected, (float) ($account ?? $bank)->fresh()->current_balance, 0.01);
+        $this->assertSame([$bank->id], array_keys(KasKecil::options()));
+
+        $advance = $this->advance(2_000_000);
+        $this->batch($advance, 427_313, ['receipt_date' => today()->subDays(4)->toDateString()]);
+        $expense = $this->expense(613_313, ['kas_kecil_id' => KasKecil::defaultFor($this->owner)->id]);
+        $saldo(9_572_687);
+        $expense->update(['status' => 'Disetujui']);
+        $saldo(8_959_374);
+
+        // Diubah, dilepas, dipasang lagi, dihapus, dipulihkan.
+        $expense->fresh()->update(['amount' => 600_313]);
+        $saldo(8_972_374);
+        $expense->fresh()->update(['kas_kecil_id' => null]);
+        $saldo(9_572_687);
+        $this->assertSame('Disetujui', $expense->fresh()->status);
+        $expense->fresh()->update(['kas_kecil_id' => $bank->id]);
+        $expense->fresh()->delete();
+        $saldo(9_572_687);
+        Expense::withTrashed()->find($expense->id)->restore();
+        $saldo(8_972_374);
+        $this->assertTrue(KasKecil::movable($expense->fresh()));
+
+        // Mutasi: nota dan expense dikaitkan, petty cash hanya ditandai; saldo tetap.
+        $rows    = [$this->row(427_313, 'TRSF A'), $this->row(600_313, 'TRSF B'), $this->row(5_000_313, 'TRSF E-BANKING DB PETTY CASH')];
+        $results = app(MutationMatcher::class)->match($rows, $bank);
+        $this->assertSame(['recorded', 'recorded', 'sure'], array_column($results, 'status'));
+        $this->assertSame([], $this->record($bank, $rows, $results)['failed']);
+        $saldo(8_972_374);
+
+        // Yang sudah terbukti di bank tidak ikut berubah atau bisa dipindah.
+        $this->assertNull($expense->fresh()->kas_kecil_id);
+        $this->assertFalse(KasKecil::movable($expense->fresh()));
+        $expense->fresh()->update(['submission_date' => today()->subDays(9)]);
+        $saldo(8_972_374);
+
+        // Transfer dari rekening lain: potongannya pindah.
+        $second = $this->expense(713_313, ['kas_kecil_id' => $bank->id, 'keterangan_expense' => 'Tinta ZAMRUDINDO', 'submission_date' => today()->subDays(4)]);
+        $second->update(['status' => 'Disetujui']);
+        $row = $this->row(713_313, 'TRSF E-BANKING DB ZAMRUDINDO');
+        $this->assertSame([], $this->record($other, [$row], app(MutationMatcher::class)->match([$row], $other))['failed']);
+        $saldo(8_972_374);
+        $saldo(9_286_687, $other);
+
+        // Setting dimatikan: yang sudah memotong tidak dikembalikan saat diubah.
+        $third = $this->expense(100_000, ['kas_kecil_id' => $bank->id]);
+        $third->update(['status' => 'Disetujui']);
+        $this->setting(false);
+        $third->fresh()->update(['amount' => 90_000]);
+        $saldo(8_882_374);
+    }
+
     private function row(int $amount, string $description): array
     {
         return ['key' => sha1(Str::random(20)), 'date' => today()->subDays(4)->toDateString(), 'direction' => 'out', 'amount' => (float) $amount, 'description' => $description, 'balance' => null];
@@ -358,11 +420,12 @@ class KasKecilNotaTest extends TestCase
         return app(MutationRecorder::class)->record($bank, $this->finance, array_map(fn ($row, $result) => ['row' => $row, 'targets' => $result['candidates'][$result['pick']]['targets']], $rows, $results), 'tes');
     }
 
-    private function setting(bool $on): void
+    private function setting(bool $on, ?int $account = null): void
     {
         $settings = app(GeneralSettings::class);
         $settings->advance_parallel_payment = false;
         $settings->kas_kecil_nota = $on;
+        $settings->nota_account_id = $account;
         $settings->save();
     }
 

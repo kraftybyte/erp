@@ -121,25 +121,45 @@ class KasKecil
         }
     }
 
+    /** Rekening bank yang dipotong langsung oleh nota, tanpa Kas Kecil; null = memakai Kas Kecil. */
+    public static function bankAccount(): ?PaymentAccount
+    {
+        if (! self::enabled()) {
+            return null;
+        }
+
+        try {
+            return PaymentAccount::active()->notKasKecil()->find((int) app(GeneralSettings::class)->nota_account_id);
+        } catch (MissingSettings) {
+            return null;
+        }
+    }
+
+    /** Rekening yang dipotong nota: Kas Kecil atau rekening bank dari setting (kolom kas_kecil_id menyimpan keduanya). */
     public static function find(mixed $id): ?PaymentAccount
     {
-        return $id ? PaymentAccount::kasKecil()->find((int) $id) : null;
+        return $id ? PaymentAccount::find((int) $id) : null;
     }
 
     /** @return array<int, string> pilihan untuk form */
     public static function options(): array
     {
-        return PaymentAccount::active()->kasKecil()->orderBy('name')->get()
+        return collect([self::bankAccount()])->filter()
+            ->concat(PaymentAccount::active()->kasKecil()->orderBy('name')->get())
             ->mapWithKeys(fn (PaymentAccount $box) => [$box->id => "{$box->name} ({$box->getFormattedBalance()})"])->all();
     }
 
     /**
-     * Kas Kecil bawaan untuk nota $user: satu-satunya yang aktif, atau yang
+     * Rekening bank dari setting, atau Kas Kecil bawaan untuk nota $user: satu-satunya yang aktif, atau yang
      * nama pemegangnya sama. Null (dan Finance memilih) bila tidak pasti atau
      * settingnya mati; gaji dan honor dibayar lewat transfer bank.
      */
     public static function defaultFor(?User $user, ?string $category = null): ?PaymentAccount
     {
+        if ($bank = self::bankAccount()) {
+            return $bank;
+        }
+
         if (! self::enabled() || in_array($category, FinanceCategory::payroll(), true)) {
             return null;
         }
@@ -273,7 +293,8 @@ class KasKecil
             }
 
             $box     = self::find($fresh->kas_kecil_id);
-            $payment = self::expensePayment($fresh);
+            // Dilepas atau dipindah: pembayarannya masih di rekening yang lama.
+            $payment = self::expensePayment($fresh, $expense->wasChanged('kas_kecil_id') ? $expense->getOriginal('kas_kecil_id') : null);
             $gone    = $release || ! $box || $fresh->trashed() || $fresh->status === 'Ditolak';
 
             if (! $payment) {
@@ -361,10 +382,13 @@ class KasKecil
         });
     }
 
-    private static function expensePayment(Expense $expense): ?Transaction
+    private static function expensePayment(Expense $expense, mixed $previous = null): ?Transaction
     {
         return Transaction::where('reference_type', Transaction::REFERENCE_EXPENSE)->where('reference_id', $expense->id)
-            ->where('type', Transaction::TYPE_OUT)->whereIn('payment_account_id', PaymentAccount::kasKecil()->select('id'))->first();
+            ->where('type', Transaction::TYPE_OUT)
+            ->where(fn ($query) => $query->whereIn('payment_account_id', PaymentAccount::kasKecil()->select('id'))
+                ->orWhereIn('payment_account_id', array_filter([$expense->kas_kecil_id, $previous])))
+            ->first();
     }
 
     /**
@@ -434,11 +458,11 @@ class KasKecil
         });
     }
 
-    /** Belum dibayar, atau dibayar dari Kas Kecil. */
+    /** Belum dibayar, atau dipotong otomatis dan belum dikaitkan ke mutasi. */
     public static function movable(Expense $expense): bool
     {
         return in_array($expense->status, ['Pending', 'Disetujui'], true)
-            || ($expense->status === 'Dibayarkan' && self::find($expense->payment_account_id) !== null);
+            || ($expense->status === 'Dibayarkan' && $expense->kas_kecil_id && (int) $expense->kas_kecil_id === (int) $expense->payment_account_id);
     }
 
     /** Advance yang bisa menerima nota dari Kas Kecil: plafonnya belum dibayar di depan. */

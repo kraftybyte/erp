@@ -102,6 +102,13 @@ class MutationRecorder
                 continue;
             }
 
+            // Petty cash saat nota memotong rekening bank langsung: hanya ditandai.
+            if ($target['type'] === 'petty_cash' && ! empty($target['no_transaction'])) {
+                $targets[] = $target;
+
+                continue;
+            }
+
             if (in_array($target['type'], ['bank_fee', 'bank_interest', 'petty_cash'], true)) {
                 $targets[] = $target + ['transaction_id' => $this->bankCharge($account, $by, $mutation, $target, $row, $date)];
 
@@ -169,6 +176,11 @@ class MutationRecorder
         // Nota tetap pada tanggal struknya, bukan tanggal bank.
         if ($payment->reference_type !== Transaction::REFERENCE_NOTA) {
             $this->dates->move($payment, $date);
+        }
+
+        // Sudah terbukti di bank: tidak lagi mengikuti perubahan expense-nya.
+        if ($payment->reference_type === Transaction::REFERENCE_EXPENSE) {
+            Expense::whereKey($payment->reference_id)->where('kas_kecil_id', $account->id)->update(['kas_kecil_id' => null]);
         }
 
         return [

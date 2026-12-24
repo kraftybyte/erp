@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Setting;
 
+use App\Models\PaymentAccount;
 use App\Models\User;
 use App\Services\FileService;
 use App\Settings\GeneralSettings;
@@ -442,8 +443,15 @@ class ManageGeneral extends SettingsPage
                                             ->label('Realisasi boleh sebelum advance dibayar')
                                             ->helperText('Berlaku untuk advance baru dan advance Disetujui yang belum dibayar. Advance yang sudah berjalan dengan bayar paralel tetap memakai aturannya walau ini dimatikan.'),
                                         Forms\Components\Toggle::make('kas_kecil_nota')
-                                            ->label('Nota langsung memotong Kas Kecil')
-                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari Kas Kecil pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui. Nota yang ternyata ditransfer langsung dari bank pindah ke rekening bank itu saat mutasinya dicatat. Buat dulu Kas Kecil di Payment Account. Bila dimatikan, nota yang sudah memakai Kas Kecil tetap mengikuti Kas Kecilnya.'),
+                                            ->label('Nota langsung memotong rekening')
+                                            ->live()
+                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari rekening di bawah ini pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui. Bila mutasinya dicatat, potongan yang sama dikaitkan, tidak dipotong dua kali. Bila dimatikan, nota yang sudah memotong tetap mengikuti rekeningnya.'),
+                                        Forms\Components\Select::make('nota_account_id')
+                                            ->label('Rekening yang dipotong')
+                                            ->options(fn () => PaymentAccount::active()->notKasKecil()->orderBy('name')->pluck('name', 'id'))
+                                            ->placeholder('Kas Kecil pemegangnya (buat dulu di Finance → Rekening)')
+                                            ->visible(fn (Forms\Get $get) => (bool) $get('kas_kecil_nota'))
+                                            ->helperText('Pilih rekening bank bila tidak memakai Kas Kecil. Transfer petty cash di mutasi lalu tidak memotong lagi, karena notanya yang memotong.'),
                                     ]),
                                 Forms\Components\Section::make('Foto nota & struk')
                                     ->description('Berlaku untuk foto dari form Expense, Realisasi advance, Faktur, dan bot Telegram. Screenshot, bukti transfer, dan PDF tidak pernah diolah.')

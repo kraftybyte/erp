@@ -278,7 +278,7 @@ class RealisasiAdvance extends Page
             $this->status === 'over_run' => [
                 'color' => 'warning', 'title' => 'Realisasi melebihi advance ' . $rupiah($this->overrun),
                 'body'  => 'Menunggu persetujuan Finance. Batch baru ditahan sampai kelebihannya disetujui.'
-                    . (collect($this->batches)->contains(fn ($batch) => $batch['kas_kecil']) ? ' Nota yang melewati plafon belum dipotong dari Kas Kecil.' : ''),
+                    . (collect($this->batches)->contains(fn ($batch) => $batch['kas_kecil']) ? ' Nota yang melewati plafon belum memotong rekening.' : ''),
             ],
             default => [
                 'color' => 'info', 'title' => 'Sisa ' . $rupiah($this->remaining) . ' belum direalisasi',

@@ -1230,7 +1230,9 @@ class MutationMatcher
         $who  = $bca['sender'] !== '' ? $bca['sender'] : '';
 
         if (preg_match(self::PETTY_CASH, $text)) {
-            $boxes = KasKecil::forTransfer($row['description']);
+            // Nota memotong rekening bank langsung: transfer petty cash-nya tidak ikut memotong.
+            $direct = KasKecil::bankAccount() !== null;
+            $boxes  = $direct ? collect() : KasKecil::forTransfer($row['description']);
             $sure  = $boxes->count() === 1 || $boxes->where('named', true)->count() === 1;
 
             if ($boxes->isNotEmpty()) {
@@ -1246,7 +1248,7 @@ class MutationMatcher
             }
 
             $what   = 'Petty cash' . ($who !== '' ? " · {$who}" : '');
-            $target = ['type' => 'petty_cash', 'amount' => round($row['amount'], 2), 'what' => $what];
+            $target = ['type' => 'petty_cash', 'amount' => round($row['amount'], 2), 'what' => $what] + ($direct ? ['no_transaction' => true] : []);
             $reason = '✓ berita transfer: petty cash';
         } else {
             $category = collect(self::PAYROLL)->search(fn (string $pattern) => (bool) preg_match($pattern, $text));
@@ -1264,7 +1266,11 @@ class MutationMatcher
         return [[
             'targets'    => [$target],
             'label'      => $what,
-            'note'       => $target['type'] === 'petty_cash' ? 'uang keluar petty cash, dibandingkan dengan pemakaiannya tiap bulan' : 'dicatat sebagai expense yang sudah dibayar',
+            'note'       => match (true) {
+                ! empty($target['no_transaction'])  => 'ditandai saja, saldo tidak dipotong lagi: notanya yang memotong rekening',
+                $target['type'] === 'petty_cash'    => 'uang keluar petty cash, dibandingkan dengan pemakaiannya tiap bulan',
+                default                             => 'dicatat sebagai expense yang sudah dibayar',
+            },
             'identity'   => true,
             'days'       => null,
             'confidence' => 100,
@@ -1318,7 +1324,7 @@ class MutationMatcher
                     ? ['type' => 'nota', 'id' => $nota['id'], 'advance_id' => $nota['advance_id'], 'amount' => round($row['amount'], 2), 'what' => $nota['label']]
                     : ['type' => 'expense', 'id' => $nota['id'], 'amount' => round($row['amount'], 2), 'from_kas_kecil' => true]],
                 'label'    => $nota['label'],
-                'note'     => $nota['tracked'] ? 'dibayar dari rekening ini, bukan Kas Kecil; tanggalnya tetap tanggal nota' : 'dikaitkan ke nota ini saja, tanpa transaksi baru',
+                'note'     => $nota['tracked'] ? 'dibayar dari rekening ini' . (KasKecil::bankAccount() ? '' : ', bukan Kas Kecil') . '; tanggalnya tetap tanggal nota' : 'dikaitkan ke nota ini saja, tanpa transaksi baru',
                 'identity' => $vendor > 0 || $project > 0,
                 'kind'     => 'exact',
                 'exact'    => true,
