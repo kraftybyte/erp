@@ -171,6 +171,66 @@ class InvoicePayment
     }
 
     /**
+     * Riwayat pembayaran untuk halaman invoice: uang masuk dan potongan pajak
+     * urut tanggal, dengan total dibayar dan sisa tagihan setelah tiap baris.
+     * Invoice lama yang "paid"-nya lebih besar dari catatannya mendapat baris
+     * pembuka "tanpa transaksi rekening", supaya totalnya tetap sama dengan
+     * yang tercatat. Pembatalan diambil dari log invoice.
+     *
+     * @return array{rows: array<int, array<string, mixed>>, cancelled: array<int, array{date: ?Carbon, log: string}>, due: float, paid: float, remaining: float}
+     */
+    public static function history(Invoice $invoice): array
+    {
+        $rows = $invoice->payments()->with(['paymentAccount', 'user'])->get()
+            ->map(fn (Transaction $t) => [
+                'date'   => $t->transaction_date,
+                'what'   => 'Uang masuk',
+                'detail' => collect([
+                    $t->paymentAccount?->name ?? 'rekening terhapus',
+                    $t->user?->name ? 'dicatat ' . $t->user->name : null,
+                    str_contains((string) $t->description, '(' . BankStatement\MutationRecorder::SOURCE . ')') ? 'dari mutasi rekening' : null,
+                    str_contains((string) $t->description, '(' . Telegram\InvoicePaymentFlow::SOURCE . ')') ? 'lewat bot Telegram' : null,
+                ])->filter()->implode(' · '),
+                'amount' => (float) $t->amount,
+                'sort'   => $t->transaction_date?->format('Y-m-d') . '|0|' . str_pad((string) $t->id, 10, '0', STR_PAD_LEFT),
+            ])
+            ->concat($invoice->invoiceMetas()->where('key', 'withholding')->get()->map(fn ($meta) => [
+                'date'   => $meta->created_at,
+                'what'   => 'Potongan pajak klien',
+                'detail' => 'tanpa uang masuk, bukti potong dari klien',
+                'amount' => (float) $meta->value,
+                'sort'   => $meta->created_at?->format('Y-m-d') . '|1|' . str_pad((string) $meta->id, 10, '0', STR_PAD_LEFT),
+            ]))
+            ->sortBy('sort')
+            ->values();
+
+        $paid      = round((float) $invoice->paid, 2);
+        $untracked = round($paid - $rows->sum('amount'), 2);
+
+        if ($untracked > 0.01) {
+            $rows->prepend([
+                'date'   => null,
+                'what'   => 'Tercatat dibayar tanpa transaksi rekening',
+                'detail' => 'pembayaran lama sebelum dicatat per transaksi',
+                'amount' => $untracked,
+            ]);
+        }
+
+        $due     = round($invoice->amountDue(), 2);
+        $running = 0.0;
+        $rows    = $rows->map(function (array $row) use (&$running, $due) {
+            $running += $row['amount'];
+
+            return $row + ['paid_after' => round($running, 2), 'remaining_after' => max(round($due - $running, 2), 0)];
+        })->all();
+
+        $cancelled = $invoice->invoiceLogs()->where('type', 'payment')->where('log', 'like', '%dibatalkan By:%')->orderBy('id')->get()
+            ->map(fn ($log) => ['date' => $log->created_at, 'log' => (string) $log->log])->all();
+
+        return ['rows' => $rows, 'cancelled' => $cancelled, 'due' => $due, 'paid' => $paid, 'remaining' => self::remaining($invoice)];
+    }
+
+    /**
      * Batalkan pembayaran yang salah catat: transaksi rekeningnya dihapus
      * (saldo dihitung ulang) dan tagihan terbuka lagi sebesar nominal itu.
      * Bila dicatat lewat /mutasi, baris mutasinya dilepas supaya bisa

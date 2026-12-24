@@ -28,6 +28,9 @@
                 .iv-totals { display: grid; gap: .5rem; width: min(100%, 22rem); margin-left: auto; font-variant-numeric: tabular-nums; }
                 .iv-totals .grand { padding-top: .75rem; border-top: 1px solid rgba(var(--gray-950), .1); font-size: 1rem; font-weight: 700; color: rgb(var(--gray-950)); }
                 .iv-notes { padding-top: 1.25rem; border-top: 1px solid rgba(var(--gray-950), .08); white-space: pre-line; }
+                .iv-sum { display: flex; flex-wrap: wrap; gap: .5rem 2rem; font-variant-numeric: tabular-nums; }
+                .iv-row.is-pay { grid-template-columns: 7rem minmax(0, 1fr) 9rem 9rem 9rem; }
+                .iv-cancel { display: grid; gap: .375rem; font-size: .8125rem; color: rgb(var(--gray-500)); }
                 .dark .iv { color: rgb(var(--gray-200)); }
                 .dark .iv-label, .dark .iv-row.is-head, .dark .iv-row .desc { color: rgb(var(--gray-300)); }
                 .dark .iv-strong, .dark .iv-type, .dark .iv-totals .grand { color: #fff; }
@@ -39,7 +42,9 @@
                     .iv-head { grid-template-columns: 1fr; }
                     .iv-row.is-head { display: none; }
                     .iv-row { grid-template-columns: minmax(0, 1fr) auto; }
-                    .iv-row .price, .iv-row .qty { display: none; }
+                    .iv-row .price, .iv-row .qty, .iv-row .run { display: none; }
+                    .iv-row.is-pay { grid-template-columns: minmax(0, 1fr) auto; }
+                    .iv-row.is-pay .when { grid-column: 1 / -1; }
                     .iv-row .qty-mobile { display: block; margin-top: .25rem; color: rgb(var(--gray-500)); }
                 }
             </style>
@@ -121,6 +126,54 @@
                 </div>
             </x-filament::section>
 
+
+            @if($invoice->type === 'sale')
+                @php $history = \App\Services\InvoicePayment::history($invoice); @endphp
+                <x-filament::section heading="Riwayat pembayaran" class="no-print">
+                    <div class="iv">
+                        <div class="iv-sum">
+                            <div><span class="iv-label">Ditagih</span> <span class="iv-strong">{{ $money($history['due']) }}</span></div>
+                            <div><span class="iv-label">Sudah dibayar</span> <span class="iv-strong">{{ $money($history['paid']) }}</span></div>
+                            <div><span class="iv-label">Sisa</span> <span class="iv-strong">{{ $money($history['remaining']) }}</span></div>
+                        </div>
+
+                        @if($history['rows'])
+                            <div class="iv-items" role="table" aria-label="Riwayat pembayaran">
+                                <div class="iv-row is-head is-pay" role="row">
+                                    <span role="columnheader">Tanggal</span>
+                                    <span role="columnheader">Keterangan</span>
+                                    <span role="columnheader" class="num">Nominal</span>
+                                    <span role="columnheader" class="num">Total dibayar</span>
+                                    <span role="columnheader" class="num">Sisa</span>
+                                </div>
+                                @foreach($history['rows'] as $row)
+                                    <div class="iv-row is-pay" role="row">
+                                        <div role="cell" class="when">{{ $date($row['date']) }}</div>
+                                        <div role="cell">
+                                            <div class="iv-strong">{{ $row['what'] }}</div>
+                                            <div class="desc">{{ $row['detail'] }}</div>
+                                        </div>
+                                        <div role="cell" class="num iv-strong">{{ $money($row['amount']) }}</div>
+                                        <div role="cell" class="num run">{{ $money($row['paid_after']) }}</div>
+                                        <div role="cell" class="num run">{{ $money($row['remaining_after']) }}</div>
+                                    </div>
+                                @endforeach
+                            </div>
+                        @else
+                            <div class="iv-label">Belum ada pembayaran.</div>
+                        @endif
+
+                        @if($history['cancelled'])
+                            <div class="iv-cancel">
+                                <div class="iv-label">Dibatalkan</div>
+                                @foreach($history['cancelled'] as $cancel)
+                                    <div>{{ $date($cancel['date']) }} · {{ $cancel['log'] }}</div>
+                                @endforeach
+                            </div>
+                        @endif
+                    </div>
+                </x-filament::section>
+            @endif
 
             {{-- ================= RELATION MANAGERS (TETAP ADA) ================= --}}
             <div class="no-print">

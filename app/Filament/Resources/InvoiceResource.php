@@ -1639,10 +1639,13 @@ class InvoiceResource extends BaseInvoiceResource
                         )
                     )
                     ->formatStateUsing(fn ($state, $record) => \App\Helpers\Money::inCurrency($state, $record->currency?->iso))
+                    // Sisa tagihan di bawahnya; riwayat tiap pembayaran ada di halaman invoice.
+                    ->description(fn (Invoice $record) => $record->type === 'sale' && $record->status !== 'cancelled' && ($left = InvoicePayment::remaining($record)) > 0
+                        ? 'Sisa ' . \App\Helpers\Money::inCurrency($left, $record->currency?->iso)
+                        : null)
                     ->color('info')
                     ->sortable()
-                    // Nominal terbayar terlihat dari Status dan Payment; kolomnya bisa dimunculkan.
-                    ->toggleable(isToggledHiddenByDefault: true),
+                    ->toggleable(),
 
                 /*
                 |--------------------------------------------------------------------------
