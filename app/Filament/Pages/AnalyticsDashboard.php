@@ -56,6 +56,9 @@ class AnalyticsDashboard extends Page
     #[Url(as: 'advance')]
     public ?string $advanceId = null;
 
+    // Bulan (Y-m) yang rinciannya dibuka di tabel Cocokkan per bulan.
+    public ?string $reconMonth = null;
+
     // Date Filter
     public ?string $dateFrom = null;
     public ?string $dateTo = null;
@@ -324,6 +327,9 @@ class AnalyticsDashboard extends Page
         $range    = ReportPeriod::between(min($from, $to->startOfMonth()->subMonthsNoOverflow($months - 1)), $to);
         $lines    = MoneyFlow::outLines($range);
         $inLines  = MoneyFlow::inLines($range);
+        $bankOut  = MoneyFlow::bankOutLines($range);
+        $unproven = $range->apply(\App\Models\UnprovenPayment::unresolved(), 'mutation_date')->get(['mutation_date', 'amount'])
+            ->map(fn ($row) => ['date' => $row->mutation_date?->toDateString(), 'amount' => (float) $row->amount]);
         $current  = $lines->filter(fn (array $line) => $period->contains($line['date']))->values();
         $expense  = (float) $current->where('type', 'expense')->sum('amount');
         $advance  = (float) $current->where('type', 'advance')->sum('amount');
@@ -336,17 +342,22 @@ class AnalyticsDashboard extends Page
 
         $categories = $this->shares($current->map(fn (array $line) => ['label' => $line['category'], 'amount' => $line['amount']]), $spent);
 
-        $trend = collect(range($months - 1, 0))->map(function (int $back) use ($to, $lines, $inLines) {
+        // Per bulan: masuk, keluar rekening vs nota, dan mutasi keluar yang belum ada buktinya.
+        $trend = collect(range($months - 1, 0))->map(function (int $back) use ($to, $lines, $inLines, $bankOut, $unproven) {
             $month = $to->startOfMonth()->subMonthsNoOverflow($back);
             $range = ReportPeriod::between($month, $month->endOfMonth());
-            $out   = $lines->filter(fn (array $line) => $range->contains($line['date']));
+            $in    = fn ($rows) => $rows->filter(fn (array $row) => $range->contains($row['date']));
 
             return [
-                'label' => $month->locale('id')->translatedFormat('M Y'),
-                'in'    => (float) $inLines->filter(fn (array $line) => $range->contains($line['date']))->sum('amount'),
-                'out'   => (float) $out->sum('amount'),
+                'key'             => $month->format('Y-m'),
+                'label'           => $month->locale('id')->translatedFormat('M Y'),
+                'in'              => (float) $in($inLines)->sum('amount'),
+                'out'             => (float) $in($lines)->sum('amount'),
+                'bank_out'        => (float) $in($bankOut)->sum('amount'),
+                'unproven'        => $in($unproven)->count(),
+                'unproven_amount' => (float) $in($unproven)->sum('amount'),
             ];
-        })->filter(fn (array $month) => $month['in'] > 0 || $month['out'] > 0)->values();
+        })->filter(fn (array $month) => $month['in'] > 0 || $month['out'] > 0 || $month['bank_out'] > 0 || $month['unproven'] > 0)->values();
 
         return [
             'petty'    => $this->pettyCash($to, $months, $lines),
@@ -362,6 +373,7 @@ class AnalyticsDashboard extends Page
                     'note' => 'Masuk − keluar'],
             ],
             'trend'      => $trend,
+            'recon'      => $this->reconDetail($trend, $lines, $bankOut, $open),
             'categories' => $categories,
             'projects'   => $this->shares($current->map(fn (array $line) => ['label' => $line['project'], 'amount' => $line['amount']]), $spent),
             'people'     => $this->shares($current->map(fn (array $line) => ['label' => $line['person'], 'amount' => $line['amount']]), $spent),
@@ -374,6 +386,36 @@ class AnalyticsDashboard extends Page
                 ->values(),
             'open'       => $open->sortByDesc(fn (array $row) => $row['outstanding'] + $row['overrun'])->take(8)->values(),
             'open_count' => $open->count(),
+        ];
+    }
+
+    /**
+     * Rincian satu bulan di tabel Cocokkan per bulan: uang keluar rekening per
+     * jenis, nota per jenis, dan advance yang dibayar bulan itu beserta yang
+     * belum ada notanya sekarang. Null bila tidak ada bulan yang dibuka.
+     */
+    private function reconDetail(\Illuminate\Support\Collection $trend, \Illuminate\Support\Collection $lines, \Illuminate\Support\Collection $bankOut, \Illuminate\Support\Collection $open): ?array
+    {
+        $row = $trend->firstWhere('key', $this->reconMonth);
+
+        if (! $row) {
+            return null;
+        }
+
+        $month = CarbonImmutable::parse($row['key'] . '-01');
+        $range = ReportPeriod::between($month, $month->endOfMonth());
+        $bank  = $bankOut->filter(fn (array $line) => $range->contains($line['date']));
+        $nota  = $lines->filter(fn (array $line) => $range->contains($line['date']));
+        $paid  = $bank->whereNotNull('advance_id')->groupBy('advance_id')->map(fn ($group) => (float) $group->sum('amount'));
+        $openById = $open->keyBy(fn (array $open) => $open['advance']->id);
+
+        return $row + [
+            'title'    => $month->locale('id')->translatedFormat('F Y'),
+            'bank'     => $this->shares($bank->map(fn (array $line) => ['label' => $line['label'], 'amount' => $line['amount']]), $row['bank_out']),
+            'nota'     => $this->shares($nota->map(fn (array $line) => ['label' => $line['type'] === 'expense' ? 'Nota expense' : 'Nota advance', 'amount' => $line['amount']]), $row['out']),
+            'advances' => Advance::with('user', 'project.deal')->whereIn('id', $paid->keys())->get()
+                ->map(fn (Advance $advance) => ['advance' => $advance, 'paid' => $paid[$advance->id], 'missing' => (float) ($openById[$advance->id]['outstanding'] ?? 0)])
+                ->sortByDesc('missing')->values(),
         ];
     }
 

@@ -43,6 +43,11 @@
     .analytics-page .sr-link:hover { text-decoration: underline; }
     .dark .analytics-page .sr-link { color: rgb(var(--primary-400)); }
 
+    .analytics-page .sr-recon { display: flex; flex-direction: column; gap: 1rem; padding: 1rem; border-top: 1px solid rgb(var(--gray-200)); background: rgba(var(--gray-950), .02); }
+    .dark .analytics-page .sr-recon { border-color: rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .02); }
+    .analytics-page .sr-recon-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; color: var(--an-strong); }
+    .analytics-page .sr-recon-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem 2rem; }
+    .analytics-page .sr-recon-grid .sr-kpi-label { display: block; margin-bottom: .5rem; }
     .analytics-page .sr-picker { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
     .analytics-page .sr-picker-select { flex: 1 1 22rem; max-width: 40rem; }
     .analytics-page .sr-picker-info { flex-basis: 100%; margin: 0; font-size: .85rem; color: var(--an-soft); }
@@ -103,61 +108,128 @@
             @endforeach
         </div>
 
-        <div class="grid-2">
-            {{-- Per bulan --}}
-            <div class="card">
-                <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Per bulan</h3></div>
-                <div class="card-body" style="padding:0;">
-                    @if(count($report['trend']))
-                        <div class="table-wrapper">
-                            <table class="data-table sr-table">
-                                <thead>
-                                    <tr><th>Bulan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Selisih</th></tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($report['trend'] as $month)
-                                        <tr>
-                                            <td>{{ $month['label'] }}</td>
-                                            <td class="num">{{ $month['in'] > 0 ? $short($month['in']) : '–' }}</td>
-                                            <td class="num">{{ $month['out'] > 0 ? $short($month['out']) : '–' }}</td>
-                                            <td class="num sr-tone-{{ $month['in'] - $month['out'] < 0 ? 'danger' : 'success' }}">{{ ($month['in'] - $month['out'] < 0 ? '-' : '') . $short($month['in'] - $month['out']) }}</td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-                    @else
-                        <p class="sr-empty" style="padding:1rem;">Belum ada uang masuk atau keluar.</p>
-                    @endif
-                </div>
-            </div>
-
-            {{-- Uang keluar untuk apa: satu kotak, pilih cara melihatnya --}}
-            <div class="card" x-data="{ view: 'kategori' }">
-                <div class="card-header"><h3><x-heroicon-o-tag class="stat-icon" /> Uang keluar untuk apa</h3></div>
-                <x-filament::tabs contained label="Lihat menurut">
-                    @foreach(['kategori' => 'Kategori', 'project' => 'Project', 'orang' => 'Orang', 'barang' => 'Barang'] as $key => $label)
-                        <x-filament::tabs.item :alpine-active="'view === \'' . $key . '\''" x-on:click="view = '{{ $key }}'">{{ $label }}</x-filament::tabs.item>
-                    @endforeach
-                </x-filament::tabs>
-                <div class="card-body">
-                    <div x-show="view === 'kategori'">@include('filament.pages.partials.spending-bars', ['rows' => $report['categories']])</div>
-                    <div x-show="view === 'project'" x-cloak>@include('filament.pages.partials.spending-bars', ['rows' => $report['projects']])</div>
-                    <div x-show="view === 'orang'" x-cloak>@include('filament.pages.partials.spending-bars', ['rows' => $report['people']])</div>
-                    <div x-show="view === 'barang'" x-cloak>
-                        @if(count($report['items']))
-                            <ul class="sr-bars">
-                                @foreach($report['items'] as $item)
-                                    <li class="sr-row">
-                                        <span class="sr-row-label" title="{{ $item['label'] }}">{{ $item['label'] }}</span>
-                                        <span class="sr-row-value">{{ $short($item['amount']) }} <small>{{ $item['count'] }}×</small></span>
-                                    </li>
+        {{-- Cocokkan per bulan: uang yang keluar dari rekening dibanding nota yang masuk --}}
+        <div class="card">
+            <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Cocokkan per bulan</h3></div>
+            <div class="card-body" style="padding:0;">
+                @if(count($report['trend']))
+                    @php $openKey = $report['recon']['key'] ?? null; @endphp
+                    <div class="table-wrapper">
+                        <table class="data-table sr-table">
+                            <thead>
+                                <tr>
+                                    <th>Bulan</th>
+                                    <th class="num">Masuk</th>
+                                    <th class="num">Keluar rekening</th>
+                                    <th class="num">Nota</th>
+                                    <th class="num">Belum ada nota</th>
+                                    <th class="num sr-hide-sm">Mutasi tanpa bukti</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($report['trend'] as $month)
+                                    @php $gap = $month['bank_out'] - $month['out']; @endphp
+                                    <tr>
+                                        <td>
+                                            <button type="button" class="sr-link" wire:click="$set('reconMonth', '{{ $openKey === $month['key'] ? '' : $month['key'] }}')" aria-expanded="{{ $openKey === $month['key'] ? 'true' : 'false' }}">{{ $month['label'] }}</button>
+                                        </td>
+                                        <td class="num">{{ $month['in'] > 0 ? $short($month['in']) : '–' }}</td>
+                                        <td class="num">{{ $month['bank_out'] > 0 ? $short($month['bank_out']) : '–' }}</td>
+                                        <td class="num">{{ $month['out'] > 0 ? $short($month['out']) : '–' }}</td>
+                                        <td class="num">
+                                            @if(abs($gap) < 1)
+                                                <span class="sr-tone-success">cocok</span>
+                                            @elseif($gap > 0)
+                                                <strong class="sr-tone-warning">{{ $short($gap) }}</strong>
+                                            @else
+                                                <span class="sr-sub">nota lebih {{ $short(-$gap) }}</span>
+                                            @endif
+                                        </td>
+                                        <td class="num sr-hide-sm">{{ $month['unproven'] ? $month['unproven'] . ' · ' . $short($month['unproven_amount']) : '–' }}</td>
+                                    </tr>
                                 @endforeach
-                            </ul>
-                        @else
-                            <p class="sr-empty">Belum ada pengeluaran di periode ini.</p>
-                        @endif
+                            </tbody>
+                        </table>
                     </div>
+
+                    @if($recon = $report['recon'])
+                        <div class="sr-recon">
+                            <div class="sr-recon-head">
+                                <strong>Rincian {{ $recon['title'] }}</strong>
+                                <button type="button" class="sr-link" wire:click="$set('reconMonth', null)">Tutup</button>
+                            </div>
+                            <div class="sr-recon-grid">
+                                <div>
+                                    <span class="sr-kpi-label">Keluar rekening {{ $short($recon['bank_out']) }}</span>
+                                    @include('filament.pages.partials.spending-bars', ['rows' => $recon['bank']])
+                                </div>
+                                <div>
+                                    <span class="sr-kpi-label">Nota {{ $short($recon['out']) }}</span>
+                                    @include('filament.pages.partials.spending-bars', ['rows' => $recon['nota']])
+                                </div>
+                            </div>
+                            @if(count($recon['advances']))
+                                <table class="data-table sr-table">
+                                    <thead>
+                                        <tr><th>Advance dibayar bulan ini</th><th class="num">Dibayar</th><th class="num">Belum ada nota</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($recon['advances'] as $row)
+                                            <tr>
+                                                <td class="wrap">
+                                                    <button type="button" class="sr-link" wire:click="$set('advanceId', '{{ $row['advance']->id }}')">{{ $row['advance']->user?->fullName ?? 'Tanpa nama' }}</button>
+                                                    <span class="sr-sub">{{ \App\Helpers\ClientLabel::project($row['advance']->project) }}</span>
+                                                </td>
+                                                <td class="num">{{ $short($row['paid']) }}</td>
+                                                <td class="num">{!! $row['missing'] > 0 ? '<strong class="sr-tone-warning">' . e($short($row['missing'])) . '</strong>' : '<span class="sr-tone-success">lengkap</span>' !!}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            @endif
+                            @if($recon['unproven'])
+                                <p class="sr-empty">
+                                    {{ $recon['unproven'] }} uang keluar di mutasi belum ada buktinya ({{ $short($recon['unproven_amount']) }}).
+                                    @if(\App\Filament\Resources\UnprovenPaymentResource::canViewAny())
+                                        <a class="sr-link" href="{{ \App\Filament\Resources\UnprovenPaymentResource::getUrl('index', ['tableFilters' => ['bulan' => ['value' => $recon['key']]]]) }}">Lihat dan cocokkan</a>
+                                    @endif
+                                </p>
+                            @endif
+                        </div>
+                    @endif
+
+                    <p class="sr-sub" style="padding:.75rem 1rem;">Keluar rekening: semua uang keluar yang tercatat di rekening ERP menurut tanggal transfer (bayar advance, expense, gaji, petty cash). Nota: expense dan struk realisasi menurut tanggal struk. Belum ada nota: uangnya sudah keluar tapi notanya belum masuk; "nota lebih" biasanya karena uangnya dibayar di bulan sebelumnya. Klik bulan untuk rinciannya.</p>
+                @else
+                    <p class="sr-empty" style="padding:1rem;">Belum ada uang masuk atau keluar.</p>
+                @endif
+            </div>
+        </div>
+
+        {{-- Uang keluar untuk apa: satu kotak, pilih cara melihatnya --}}
+        <div class="card" x-data="{ view: 'kategori' }">
+            <div class="card-header"><h3><x-heroicon-o-tag class="stat-icon" /> Uang keluar untuk apa</h3></div>
+            <x-filament::tabs contained label="Lihat menurut">
+                @foreach(['kategori' => 'Kategori', 'project' => 'Project', 'orang' => 'Orang', 'barang' => 'Barang'] as $key => $label)
+                    <x-filament::tabs.item :alpine-active="'view === \'' . $key . '\''" x-on:click="view = '{{ $key }}'">{{ $label }}</x-filament::tabs.item>
+                @endforeach
+            </x-filament::tabs>
+            <div class="card-body">
+                <div x-show="view === 'kategori'">@include('filament.pages.partials.spending-bars', ['rows' => $report['categories']])</div>
+                <div x-show="view === 'project'" x-cloak>@include('filament.pages.partials.spending-bars', ['rows' => $report['projects']])</div>
+                <div x-show="view === 'orang'" x-cloak>@include('filament.pages.partials.spending-bars', ['rows' => $report['people']])</div>
+                <div x-show="view === 'barang'" x-cloak>
+                    @if(count($report['items']))
+                        <ul class="sr-bars">
+                            @foreach($report['items'] as $item)
+                                <li class="sr-row">
+                                    <span class="sr-row-label" title="{{ $item['label'] }}">{{ $item['label'] }}</span>
+                                    <span class="sr-row-value">{{ $short($item['amount']) }} <small>{{ $item['count'] }}×</small></span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @else
+                        <p class="sr-empty">Belum ada pengeluaran di periode ini.</p>
+                    @endif
                 </div>
             </div>
         </div>

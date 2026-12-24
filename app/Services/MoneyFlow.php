@@ -81,4 +81,31 @@ class MoneyFlow
 
         return $expenses->concat($realisasi)->values();
     }
+
+    /**
+     * Semua uang keluar yang tercatat di rekening ERP pada rentang itu, menurut
+     * tanggal transaksi, dengan label jenisnya. Dibanding nota (outLines) per
+     * bulan supaya terlihat uang yang sudah keluar tapi notanya belum masuk.
+     *
+     * @return Collection<int, array{date: ?string, amount: float, label: string, advance_id: ?int}>
+     */
+    public static function bankOutLines(ReportPeriod $range): Collection
+    {
+        $categories = Transaction::getCategories();
+
+        return $range->apply(Transaction::query(), 'transaction_date')
+            ->where('type', Transaction::TYPE_OUT)
+            ->get(['transaction_date', 'amount', 'reference_type', 'reference_id', 'category'])
+            ->map(fn (Transaction $transaction) => [
+                'date'       => $transaction->transaction_date?->toDateString(),
+                'amount'     => (float) $transaction->amount,
+                'label'      => match (true) {
+                    $transaction->reference_type === Transaction::REFERENCE_ADVANCE => 'Bayar advance',
+                    $transaction->reference_type === Transaction::REFERENCE_EXPENSE => 'Bayar expense & gaji',
+                    $transaction->category === 'petty_cash'                         => 'Petty cash',
+                    default                                                         => $categories[$transaction->category] ?? 'Lainnya',
+                },
+                'advance_id' => $transaction->reference_type === Transaction::REFERENCE_ADVANCE ? (int) $transaction->reference_id : null,
+            ]);
+    }
 }
