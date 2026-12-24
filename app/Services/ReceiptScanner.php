@@ -77,7 +77,7 @@ class ReceiptScanner
     public function store(string $data, string $mime, string $folder, int $rotate = 0): array
     {
         $base = rtrim($folder, '/') . '/' . Str::uuid();
-        $scan = $mime !== 'application/pdf' ? $this->scan($data, $rotate) : null;
+        $scan = $mime !== 'application/pdf' && self::enabled() ? $this->scan($data, $rotate) : null;
         $disk = Storage::disk('public');
 
         if ($scan === null) {
@@ -91,6 +91,16 @@ class ReceiptScanner
         $disk->put($path = $base . '.jpg', $scan);
 
         return ['path' => $path, 'mime' => 'image/jpeg', 'size' => strlen($scan), 'scanned' => true];
+    }
+
+    /** Settings → General → Persetujuan → "Rapikan foto nota otomatis". */
+    public static function enabled(): bool
+    {
+        try {
+            return (bool) app(\App\Settings\GeneralSettings::class)->receipt_enhance;
+        } catch (\Spatie\LaravelSettings\Exceptions\MissingSettings) {
+            return true; // Setting belum dimigrasi: perilaku lama.
+        }
     }
 
     /**

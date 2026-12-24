@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\ReceiptScanner;
+use App\Settings\GeneralSettings;
 use App\Settings\IntegrationSettings;
 use GdImage;
 use Illuminate\Support\Facades\Http;
@@ -263,6 +264,18 @@ class ReceiptScannerTest extends TestCase
 
         ReceiptScanner::delete($stored['path']);
         $this->assertSame([], Storage::disk('public')->allFiles());
+    }
+
+    public function test_rapikan_foto_dimatikan_foto_disimpan_persis_seperti_diunggah(): void
+    {
+        GeneralSettings::fake(['receipt_enhance' => false]);
+        $jpeg = $this->photo(800, 1000, [[150, 120], [650, 160], [620, 880], [130, 850]]);
+
+        $stored = app(ReceiptScanner::class)->store($jpeg, 'image/jpeg', 'expense/invoice/tes', 90);
+
+        $this->assertFalse($stored['scanned']);
+        $this->assertSame($jpeg, Storage::disk('public')->get($stored['path']));
+        $this->assertCount(1, Storage::disk('public')->allFiles());
     }
 
     public function test_screenshot_dan_bukti_digital_disimpan_apa_adanya(): void

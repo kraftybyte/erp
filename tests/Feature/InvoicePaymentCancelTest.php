@@ -136,6 +136,39 @@ class InvoicePaymentCancelTest extends TestCase
         $this->assertEquals(1_000_000 + 9_800_000, $this->account->fresh()->current_balance, 'Uang yang masuk tetap.');
     }
 
+    public function test_riwayat_pembayaran_menunjukkan_tiap_bayar_total_dan_sisa(): void
+    {
+        $invoice = $this->invoice(10_000_000);
+        // Invoice lama: 1 jt tercatat dibayar tanpa transaksi rekening.
+        $invoice->update(['paid' => 1_000_000, 'status' => 'partial']);
+        $pay = app(InvoicePayment::class);
+        $pay->pay($invoice, 4_000_000, $this->account, $this->user);
+        $pay->pay($invoice, 2_000_000, $this->account, $this->user, source: \App\Services\Telegram\InvoicePaymentFlow::SOURCE);
+        $pay->withhold($invoice, 200_000, $this->user);
+        $pay->pay($invoice, 1_000_000, $this->account, $this->user);
+        $wrong = Transaction::where('reference_type', 'invoice')->where('reference_id', $invoice->id)->where('amount', 1_000_000)->sole();
+        $pay->cancel($invoice, $wrong->id, $this->user, 'Salah nominal');
+
+        $history = InvoicePayment::history($invoice->fresh());
+
+        $this->assertSame([
+            [1_000_000.0, 1_000_000.0, 9_000_000.0],
+            [4_000_000.0, 5_000_000.0, 5_000_000.0],
+            [2_000_000.0, 7_000_000.0, 3_000_000.0],
+            [200_000.0, 7_200_000.0, 2_800_000.0],
+        ], array_map(fn ($r) => [$r['amount'], $r['paid_after'], $r['remaining_after']], $history['rows']));
+        $this->assertSame('Tercatat dibayar tanpa transaksi rekening', $history['rows'][0]['what']);
+        $this->assertStringContainsString('lewat bot Telegram', $history['rows'][2]['detail']);
+        $this->assertSame([10_000_000.0, 7_200_000.0, 2_800_000.0], [$history['due'], $history['paid'], $history['remaining']]);
+        $this->assertCount(1, $history['cancelled']);
+        $this->assertStringContainsString('Alasan: Salah nominal', $history['cancelled'][0]['log']);
+
+        Livewire::test(\App\Filament\Resources\InvoiceResource\Pages\ViewInvoice::class, ['record' => $invoice->getRouteKey()])
+            ->assertSee('Riwayat pembayaran')
+            ->assertSee('Tercatat dibayar tanpa transaksi rekening')
+            ->assertSee('Salah nominal');
+    }
+
     public function test_tanpa_izin_ubah_invoice_tidak_bisa_membatalkan(): void
     {
         $invoice = $this->invoice(3_000_000);

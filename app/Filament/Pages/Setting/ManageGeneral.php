@@ -442,6 +442,13 @@ class ManageGeneral extends SettingsPage
                                             ->label('Realisasi boleh sebelum advance dibayar')
                                             ->helperText('Berlaku untuk advance baru dan advance Disetujui yang belum dibayar. Advance yang sudah berjalan dengan bayar paralel tetap memakai aturannya walau ini dimatikan.'),
                                     ]),
+                                Forms\Components\Section::make('Foto nota & struk')
+                                    ->description('Berlaku untuk foto dari form Expense, Realisasi advance, Faktur, dan bot Telegram. Screenshot, bukti transfer, dan PDF tidak pernah diolah.')
+                                    ->schema([
+                                        Forms\Components\Toggle::make('receipt_enhance')
+                                            ->label('Rapikan foto nota otomatis (seperti hasil scan)')
+                                            ->helperText('Nyala: kertas dipotong, diluruskan, dan diputihkan; foto aslinya tetap disimpan. Mati: foto disimpan persis seperti yang diunggah, tanpa diputar juga. Foto yang sudah tersimpan tidak berubah.'),
+                                    ]),
                             ]),
                         Forms\Components\Tabs\Tab::make('Gaji')
                             ->icon('heroicon-o-banknotes')

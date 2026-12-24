@@ -24,6 +24,9 @@ use Illuminate\Support\Str;
  */
 class InvoicePaymentFlow
 {
+    /** Asal pencatatan di keterangan transaksi, terbaca di riwayat pembayaran invoice. */
+    public const SOURCE = 'bot Telegram';
+
     private const LIST_LIMIT = 8;
 
     private const TTL_MINUTES = 30;
@@ -272,7 +275,7 @@ class InvoicePaymentFlow
             }
 
             try {
-                $invoice = $this->payments->pay($invoice, (float) $state['amount'], $account, $user);
+                $invoice = $this->payments->pay($invoice, (float) $state['amount'], $account, $user, source: self::SOURCE);
             } catch (InvoicePaymentException $e) {
                 $this->reply($chatId, $messageId, '⚠️ Tidak tercatat: ' . e($e->getMessage()), [[['text' => '💳 Pilih invoice', 'callback_data' => 'pay:list']]]);
 
