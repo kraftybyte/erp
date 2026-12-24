@@ -612,6 +612,14 @@ class BankStatementTest extends TestCase
         $others          = (float) PaymentAccount::kasKecil()->whereNotIn('id', [$slamet->id, $andi->id])->get()->sum(fn ($account) => $account->getAvailableBalance());
         $this->assertEqualsWithDelta(2_000_313 + 500_000 + 750_000 - 300_000 + $others, $row['kas_kecil'], 1);
 
+        // Transaksi bank diubah lalu dihapus: pasangannya di Kas Kecil ikut.
+        $legacy->refresh()->update(['amount' => 700_000, 'transaction_date' => '2026-11-02']);
+        $this->assertEquals(500_000 + 700_000, $andi->fresh()->current_balance);
+        $this->assertSame('2026-11-02', Transaction::where('reference_type', 'transfer')->where('reference_id', $legacy->id)->sole()->transaction_date->toDateString());
+        $legacy->delete();
+        $this->assertEquals(500_000, $andi->fresh()->current_balance);
+        $this->assertSame(0, Transaction::where('reference_type', 'transfer')->where('reference_id', $legacy->id)->count());
+
         // Form: Kas Kecil wajib punya pemegang.
         $create = \Livewire\Livewire::test(\App\Filament\Resources\PaymentAccountResource\Pages\CreatePaymentAccount::class)
             ->fillForm(['name' => 'Kas Kecil Rina', 'type' => PaymentAccount::TYPE_KAS_KECIL, 'initial_balance' => 0]);

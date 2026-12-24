@@ -235,7 +235,8 @@ class TransactionsRelationManager extends RelationManager
             ])
             ->actions([
                 Tables\Actions\ViewAction::make(),
-                Tables\Actions\EditAction::make(),
+                // Masuknya petty cash ke Kas Kecil mengikuti transaksi keluar di rekening banknya: diubah dari sana.
+                Tables\Actions\EditAction::make()->hidden(fn (Transaction $record) => $record->reference_type === Transaction::REFERENCE_TRANSFER),
                 Tables\Actions\DeleteAction::make(),
             ])
             ->bulkActions([

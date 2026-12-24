@@ -70,6 +70,32 @@ class Transaction extends Model
         return $query->where('type', self::TYPE_IN);
     }
 
+    /** Transfer petty cash diubah/dihapus: pasangannya di Kas Kecil ikut, supaya saldonya tidak berisi uang yang tidak ada. */
+    protected static function booted(): void
+    {
+        static::updated(function (self $transaction) {
+            if ($transaction->wasChanged(['amount', 'transaction_date'])) {
+                $transaction->transferIns()->each(function (self $in) use ($transaction) {
+                    $in->update(['amount' => $transaction->amount, 'transaction_date' => $transaction->transaction_date]);
+                    $in->paymentAccount?->syncBalanceFromTransactions();
+                });
+            }
+        });
+
+        static::deleted(fn (self $transaction) => $transaction->transferIns()->each(function (self $in) {
+            $in->delete();
+            $in->paymentAccount?->syncBalanceFromTransactions();
+        }));
+    }
+
+    /** Uang masuk Kas Kecil yang berasal dari transaksi keluar ini. */
+    private function transferIns(): \Illuminate\Support\Collection
+    {
+        return $this->type === self::TYPE_OUT
+            ? self::where('reference_type', self::REFERENCE_TRANSFER)->where('reference_id', $this->id)->get()
+            : collect();
+    }
+
     /** Tanpa pindah uang antar rekening sendiri (petty cash ke Kas Kecil), kedua sisinya. */
     public function scopeExternal($query)
     {
