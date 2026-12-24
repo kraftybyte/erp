@@ -1183,9 +1183,14 @@ class BankStatementTest extends TestCase
         $this->assertSame(['sure', 'sure', 'recorded', 'none'], array_column($page->get('results'), 'status'));
         $this->assertSame('unpaid', $invoice->fresh()->status, 'Belum ada yang berubah sebelum Catat.');
 
+        // Mutasi keluar yang belum dicatat tersimpan walau sudah ada pasangannya.
+        $waiting = \App\Models\UnprovenPayment::where('payment_account_id', $this->account->id);
+        $this->assertSame(2, (clone $waiting)->where('note', 'like', 'Ada pasangan:%')->count());
+
         // Hasil baca dikunci; pilihan untuk baris tanpa pasangan diabaikan.
         $page->set('picks.3', '0')->call('record')->assertSee('3 mutasi dicatat');
 
+        $this->assertSame(0, $waiting->count());
         $this->assertSame('paid', $invoice->fresh()->status);
         $this->assertSame('Dibayarkan', $expense->fresh()->status);
         $this->assertSame('2026-11-05', $advance->fresh()->paid_at->toDateString());

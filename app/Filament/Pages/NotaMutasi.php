@@ -27,9 +27,9 @@ class NotaMutasi extends Page
 
     protected static ?string $navigationGroup = 'Finance';
 
-    protected static ?string $navigationLabel = 'Nota vs Mutasi';
+    protected static ?string $navigationLabel = 'Mutasi vs Nota';
 
-    protected static ?string $title = 'Nota vs Mutasi';
+    protected static ?string $title = 'Mutasi vs Nota';
 
     protected static ?int $navigationSort = 4;
 

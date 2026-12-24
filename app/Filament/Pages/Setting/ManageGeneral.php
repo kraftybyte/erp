@@ -445,7 +445,7 @@ class ManageGeneral extends SettingsPage
                                         Forms\Components\Toggle::make('kas_kecil_nota')
                                             ->label('Nota langsung memotong rekening')
                                             ->live()
-                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari rekening di bawah ini pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui. Bila mutasinya dicatat, potongan yang sama dikaitkan, tidak dipotong dua kali. Bila dimatikan, nota yang sudah memotong tetap mengikuti rekeningnya.'),
+                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari rekening di bawah ini pada tanggal struk. Plafon hanya acuan: nota yang melebihinya tetap masuk dan memotong tanpa persetujuan. Bila mutasinya dicatat, potongan yang sama dikaitkan, tidak dipotong dua kali. Bila dimatikan, nota yang sudah memotong tetap mengikuti rekeningnya.'),
                                         Forms\Components\Select::make('nota_account_id')
                                             ->label('Rekening yang dipotong')
                                             ->options(fn () => PaymentAccount::active()->notKasKecil()->orderBy('name')->pluck('name', 'id'))

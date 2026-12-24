@@ -140,10 +140,19 @@ class Advance extends Model
         if ($this->status === self::STATUS_REALIZED_USER) {
             $totalRealisasi = $this->realizasis->sum(fn($r) => $r->items->sum('subtotal'));
 
-            return $this->realisasiBasis() - $totalRealisasi >= 0 || $this->overrun_approved_by;
+            return $this->realisasiBasis() - $totalRealisasi >= 0 || $this->overrunCleared();
         }
 
         return false;
+    }
+
+    /**
+     * Nota boleh melebihi nominal advance: sudah disetujui, atau nota langsung
+     * memotong rekening sehingga plafon hanya acuan, bukan batas.
+     */
+    public function overrunCleared(): bool
+    {
+        return $this->overrun_approved_by !== null || ($this->paysParallel() && \App\Services\KasKecil::enabled());
     }
 
     public function paysParallel(): bool

@@ -190,7 +190,8 @@ class KasKecil
      * per nota pada tanggal struknya (tanpa tanggal: tanggal batch dikirim), dan
      * paid advance ikut. Dipanggil setiap kali notanya ditambah, diubah, atau dihapus.
      *
-     * Nota yang melewati plafon, atau yang sudah tertutup pembayaran lain,
+     * Plafon tidak membatasi selama settingnya menyala (Advance::overrunCleared).
+     * Nota yang sudah tertutup pembayaran lain
      * tidak dipotong; yang sudah dipotong tidak ditarik lagi kecuali nominalnya naik.
      *
      * @param  bool  $release  kembalikan semua potongannya (advance dihapus)
@@ -354,7 +355,7 @@ class KasKecil
             return $id;
         }
 
-        if (! $advance->overrun_approved_by && $advance->realizedTotal() - $advance->realisasiBasis() >= RealisasiService::EXACT_MATCH_TOLERANCE) {
+        if (! $advance->overrunCleared() && $advance->realizedTotal() - $advance->realisasiBasis() >= RealisasiService::EXACT_MATCH_TOLERANCE) {
             throw new PayoutException("Nota ini melewati plafon advance #{$advance->id}. Setujui kelebihannya dulu, lalu cocokkan lagi.");
         }
 

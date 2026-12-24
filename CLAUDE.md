@@ -57,7 +57,7 @@ Setiap halaman/resource ERP aksesnya lewat izin Shield (Settings → Roles), buk
 ### Navigation Groups
 - CRM → Leads, Client, Product, Quotation, Contract
 - Project → Project, Task Kanban, Timeline
-- Finance → Expense, Advance, Budget, Invoice, Analytics, Faktur (rekap faktur pajak keluaran + nota/struk masukan), Mutasi Rekening (riwayat mutasi yang dicatat lewat /mutasi di bot keuangan; logika di `app/Services/BankStatement/`), Pembayaran tanpa bukti (uang keluar di mutasi yang belum ada nota/expense/advance-nya; tersimpan saat mutasi diunggah, hilang saat dicatat; Unggah struk memasukkan notanya ke expense/advance sekaligus mencatat mutasinya, `UnprovenReceipt`), Nota vs Mutasi (sebulan: total nota vs uang keluar, yang tidak cocok, semua nota/transaksi/invoice dan ada tidaknya di mutasi; `app/Services/MonthlyMatch.php`)
+- Finance → Expense, Advance, Budget, Invoice, Analytics, Faktur (rekap faktur pajak keluaran + nota/struk masukan), Mutasi Rekening (riwayat mutasi yang dicatat lewat /mutasi di bot keuangan; logika di `app/Services/BankStatement/`), Pembayaran tanpa bukti (uang keluar di mutasi yang belum ada nota/expense/advance-nya; tersimpan saat mutasi diunggah, hilang saat dicatat; Unggah struk memasukkan notanya ke expense/advance sekaligus mencatat mutasinya, `UnprovenReceipt`), Mutasi vs Nota (`NotaMutasi`, sebulan: uang keluar di mutasi bank vs total nota, yang tidak cocok, semua nota/transaksi/invoice dan ada tidaknya di mutasi; `app/Services/MonthlyMatch.php`)
 - HR → Employee (bagian Gaji: komponen tetap per karyawan), Absence, Slip Gaji (slip bulanan draft → final & kirim Telegram → dibayar; logika di `app/Services/Payroll.php`, jadwal `gaji:buat`, pengaturan di Settings → General → Gaji)
 
 ### Color Helper Usage
@@ -70,7 +70,7 @@ ColorHelper::absenceCategory($cat) // absence category
 ### Critical Services
 - `ContractTemplateService` - Generates contract HTML
 - `MetricsEngine` - Financial metrics calculation
-- `KasKecil` - Petty cash per pemegang. Dengan setting `kas_kecil_nota`, nota realisasi/expense langsung memotong Kas Kecil pada tanggal struk (`syncAdvance`/`syncExpense`, transaksi `reference_type = nota`); advance hanya plafon. Mutasi bank yang cocok dengan nota memindahkan potongannya ke rekening bank, tanggal nota tetap (`notaFromBank`/`expenseFromBank`). Setting `nota_account_id` = rekening bank yang dipotong langsung tanpa Kas Kecil (`KasKecil::bankAccount`; kolom `kas_kecil_id` lalu berisi rekening bank itu); transfer petty cash di mutasi hanya ditandai
+- `KasKecil` - Petty cash per pemegang. Dengan setting `kas_kecil_nota`, nota realisasi/expense langsung memotong Kas Kecil pada tanggal struk (`syncAdvance`/`syncExpense`, transaksi `reference_type = nota`); advance hanya plafon sebagai acuan, tidak menahan nota. Mutasi bank yang cocok dengan nota memindahkan potongannya ke rekening bank, tanggal nota tetap (`notaFromBank`/`expenseFromBank`). Setting `nota_account_id` = rekening bank yang dipotong langsung tanpa Kas Kecil (`KasKecil::bankAccount`; kolom `kas_kecil_id` lalu berisi rekening bank itu); transfer petty cash di mutasi hanya ditandai
 
 ## File Locations
 

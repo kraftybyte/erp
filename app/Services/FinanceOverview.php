@@ -126,7 +126,7 @@ class FinanceOverview
                     'outstanding' => max($balance, 0),
                     // Bayar paralel: realisasi di atas yang disetujui (belum dibayar = owed, bukan kelebihan).
                     'overrun'     => $advance->paysParallel()
-                        ? ($advance->overrun_approved_by ? 0.0 : max(round($real - max((float) $advance->amount, $disbursed), 2), 0))
+                        ? ($advance->overrunCleared() ? 0.0 : max(round($real - max((float) $advance->amount, $disbursed), 2), 0))
                         : max(-$balance, 0),
                     'owed'        => $advance->paysParallel() ? self::owedFor($advance, $real, $disbursed) : 0.0,
                 ];
@@ -295,7 +295,7 @@ class FinanceOverview
      */
     private static function owedFor(Advance $advance, float $realized, float $paid): float
     {
-        $cap = $advance->overrun_approved_by ? max((float) $advance->amount, $realized) : (float) $advance->amount;
+        $cap = $advance->overrunCleared() ? max((float) $advance->amount, $realized) : (float) $advance->amount;
 
         return max(round(min($realized, $cap) - $paid, 2), 0.0);
     }

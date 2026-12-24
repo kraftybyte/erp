@@ -419,7 +419,7 @@ class AdvanceResource extends Resource
                         ->icon('heroicon-o-check-circle')
                         ->hidden(fn($record) =>
                         !Auth::user()?->can('restore_advance') ||
-                        $record->overrun_approved_by !== null ||
+                        $record->overrunCleared() ||
                         !in_array($record->status, ['Sedang di-Realisasi User'])
                     ),
 
@@ -433,7 +433,7 @@ class AdvanceResource extends Resource
                             $totalRealisasi = $service->getTotalRealisasi($record);
                             $remaining = (float) $record->paid - $totalRealisasi;
                             $refusal = match (true) {
-                                $remaining < 0 && !$record->overrun_approved_by => 'Kelebihan realisasi belum disetujui Finance.',
+                                $remaining < 0 && !$record->overrunCleared() => 'Kelebihan realisasi belum disetujui Finance.',
                                 !$service->isReadyToClose($record)             => 'Realisasi belum sama dengan nominal yang dicairkan. Catat pengembalian sisa atau setujui kelebihannya dulu.',
                                 default                                         => null,
                             };

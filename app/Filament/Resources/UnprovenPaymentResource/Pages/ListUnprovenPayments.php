@@ -17,7 +17,7 @@ class ListUnprovenPayments extends ListRecords
 
     public function getSubheading(): ?string
     {
-        return 'Uang keluar di mutasi rekening yang belum ada nota, expense, atau advance-nya. Punya struknya: Unggah struk. Notanya sudah ada di ERP: Cocokkan. Baris hilang dari daftar setelah dicatat.';
+        return 'Uang keluar di mutasi rekening yang belum dicatat ke nota, expense, atau advance. Punya struknya: Unggah struk. Notanya sudah ada di ERP: Cocokkan. Baris hilang dari daftar setelah dicatat.';
     }
 
     protected function getHeaderActions(): array
@@ -54,7 +54,7 @@ class ListUnprovenPayments extends ListRecords
                 $candidate = $result['candidates'][$result['pick'] ?? 0] ?? null;
                 $found    += $candidate ? 1 : 0;
 
-                $payment->update(['note' => $candidate ? 'Ada pasangan: ' . $candidate['label'] . '. Klik Cocokkan untuk mencatat.' : $result['note']]);
+                $payment->update(['note' => $candidate ? UnprovenPayment::pairNote($candidate) : $result['note']]);
             }
         }
 

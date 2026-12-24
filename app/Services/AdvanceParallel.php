@@ -96,7 +96,7 @@ class AdvanceParallel
     {
         $approved = (float) $advance->amount;
 
-        return $advance->overrun_approved_by ? max($approved, $advance->realizedTotal()) : $approved;
+        return $advance->overrunCleared() ? max($approved, $advance->realizedTotal()) : $approved;
     }
 
     /** Yang masih boleh dibayarkan sekarang (batas − yang sudah dibayar). */
