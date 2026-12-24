@@ -280,7 +280,7 @@ class QuotationResource extends Resource
                             Forms\Components\TextInput::make('manual_text')
                                 ->label('Item Name (Manual)')
                                 ->hidden(fn ($get) => !$get('is_manual'))
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated(fn ($state, callable $set) => $set('item', $state))
                                 ->columnSpanFull(),
 
@@ -288,11 +288,13 @@ class QuotationResource extends Resource
                             Forms\Components\RichEditor::make('description')
                                 ->columnSpanFull(),
 
+                            // Angka dihitung saat pindah kolom: tiap permintaan mengirim ulang seluruh form,
+                            // jadi menghitung per ketikan terasa lambat pada quotation dengan banyak item.
                             // Qty
                             Forms\Components\TextInput::make('qty')
                                 ->numeric()
                                 ->helperText('Wajib dimasukan Quantity produknya.')
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->required()
                                 ->afterStateUpdated($updateItemTotals),
 
@@ -300,13 +302,13 @@ class QuotationResource extends Resource
                             Forms\Components\TextInput::make('discount')
                                 ->numeric()
                                 ->default(0)
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated($updateItemTotals),
 
                             // VAT Percentage
                             Forms\Components\TextInput::make('vat_percentage')
                                 ->numeric()
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->helperText('Isi (0) apabila tidak ada pajak.')
                                 ->required()
                                 ->afterStateUpdated($updateItemTotals),
@@ -315,7 +317,7 @@ class QuotationResource extends Resource
                             Forms\Components\TextInput::make('price')
                                 ->numeric()
                                 ->default(0)
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated($updateItemTotals),
 
                             // VAT (calculated)
