@@ -2,11 +2,14 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\FinanceCategory;
+use App\Exceptions\PayoutException;
 use App\Filament\Resources\UnprovenPaymentResource\Pages;
 use App\Helpers\Money;
 use App\Models\UnprovenPayment;
 use App\Services\BankStatement\MutationMatcher;
 use App\Services\BankStatement\MutationRecorder;
+use App\Services\BankStatement\UnprovenReceipt;
 use BezhanSalleh\FilamentShield\Contracts\HasShieldPermissions;
 use Filament\Actions\StaticAction;
 use Filament\Forms;
@@ -17,12 +20,14 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 /**
  * Uang keluar di mutasi rekening yang belum ada pasangannya di ERP (nota
  * advance, expense, advance, gaji, petty cash). Barisnya tersimpan saat mutasi
  * diunggah (halaman Unggah mutasi atau /mutasi di bot) dan hilang saat
- * mutasinya dicatat. Cocokkan = cari pasangan lagi (mis. setelah notanya
+ * mutasinya dicatat. Unggah struk = notanya belum ada di ERP, dimasukkan dari
+ * sini ke expense atau advance; Cocokkan = cari pasangan lagi (mis. setelah notanya
  * diunggah di advance) lalu catat; Tandai beres = memang tanpa bukti, dengan catatan.
  */
 class UnprovenPaymentResource extends Resource implements HasShieldPermissions
@@ -96,6 +101,16 @@ class UnprovenPaymentResource extends Resource implements HasShieldPermissions
                 Tables\Filters\SelectFilter::make('payment_account_id')->label('Rekening')->relationship('paymentAccount', 'name'),
             ])
             ->actions([
+                Tables\Actions\Action::make('receipt')
+                    ->label('Unggah struk')
+                    ->icon('heroicon-o-arrow-up-tray')
+                    ->authorize('update')
+                    ->visible(fn (UnprovenPayment $record) => ! $record->resolved_at)
+                    ->modalHeading(fn (UnprovenPayment $record) => 'Struk untuk ' . Money::rupiah($record->amount))
+                    ->modalDescription(fn (UnprovenPayment $record) => $record->mutation_date->locale('id')->translatedFormat('j F Y') . ' · ' . $record->description)
+                    ->modalSubmitActionLabel('Simpan dan catat')
+                    ->form(fn (UnprovenPayment $record) => self::receiptForm($record))
+                    ->action(fn (UnprovenPayment $record, array $data, Tables\Actions\Action $action) => self::recordReceipt($record, $data, $action)),
                 Tables\Actions\Action::make('match')
                     ->label('Cocokkan')
                     ->icon('heroicon-o-magnifying-glass')
@@ -139,6 +154,63 @@ class UnprovenPaymentResource extends Resource implements HasShieldPermissions
         return self::$matched[$record->id] ??= app(MutationMatcher::class)->match([$record->row()], $record->paymentAccount)[0];
     }
 
+    private static function receiptForm(UnprovenPayment $record): array
+    {
+        $similar = self::match($record)['candidates'][0]['label'] ?? null;
+
+        return [
+            Forms\Components\Placeholder::make('similar')
+                ->label('Mungkin sudah ada di ERP')
+                ->content("{$similar}. Bila memang ini, tutup lalu pakai Cocokkan supaya tidak tercatat dua kali.")
+                ->visible($similar !== null),
+            Forms\Components\FileUpload::make('file')
+                ->label('Foto atau PDF struk')
+                ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+                ->maxSize(5120)
+                ->storeFiles(false)
+                ->required(),
+            Forms\Components\Radio::make('as')
+                ->label('Masukkan ke')
+                ->options(['expense' => 'Expense (keperluan kantor)', 'advance' => 'Advance (nota project)'])
+                ->live()
+                ->required(),
+            Forms\Components\Select::make('advance_id')
+                ->label('Advance')
+                ->options(fn () => UnprovenReceipt::advances())
+                ->searchable()
+                ->visible(fn (Forms\Get $get) => $get('as') === 'advance')
+                ->helperText('Hanya advance yang masih bisa menerima nota.')
+                ->required(),
+            Forms\Components\Select::make('category')
+                ->label('Kategori')
+                ->options(FinanceCategory::options())
+                ->visible(fn (Forms\Get $get) => $get('as') === 'expense')
+                ->required(),
+            Forms\Components\TextInput::make('name')
+                ->label('Untuk pembelian apa')
+                ->maxLength(250)
+                ->required(),
+            Forms\Components\DatePicker::make('receipt_date')
+                ->label('Tanggal struk')
+                ->default($record->mutation_date->toDateString())
+                ->maxDate(today())
+                ->helperText('Laporan menghitung nota menurut tanggal ini.')
+                ->required(),
+        ];
+    }
+
+    private static function recordReceipt(UnprovenPayment $record, array $data, Tables\Actions\Action $action): void
+    {
+        try {
+            $label = app(UnprovenReceipt::class)->record($record, auth()->user(), $data);
+        } catch (PayoutException|InvalidArgumentException $e) {
+            Notification::make()->title('Struk belum tersimpan')->body($e->getMessage())->danger()->send();
+            $action->halt();
+        }
+
+        Notification::make()->title("Struk tersimpan di {$label}")->success()->send();
+    }
+
     private static function matchForm(UnprovenPayment $record): array
     {
         $result = self::match($record);
@@ -147,7 +219,7 @@ class UnprovenPaymentResource extends Resource implements HasShieldPermissions
             return [
                 Forms\Components\Placeholder::make('hint')
                     ->label('Belum ada pasangan')
-                    ->content($result['note'] ?? 'Unggah notanya di advance project-nya, lalu cocokkan lagi.'),
+                    ->content($result['note'] ?? 'Unggah notanya lewat Unggah struk.'),
             ];
         }
 
