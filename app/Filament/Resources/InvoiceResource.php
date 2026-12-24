@@ -595,7 +595,7 @@ class InvoiceResource extends BaseInvoiceResource
                                             'is_manual'
                                         )
                                 )
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated(
                                     fn (
                                         $state,
@@ -637,7 +637,7 @@ class InvoiceResource extends BaseInvoiceResource
                                     'Isi Kuantiti'
                                 )
                                 ->required()
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated(
                                     $updateItemTotals
                                 ),
@@ -655,7 +655,7 @@ class InvoiceResource extends BaseInvoiceResource
                                 ->numeric()
                                 ->prefix('Rp ')
                                 ->default(0)
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated(
                                     $updateItemTotals
                                 ),
@@ -675,7 +675,7 @@ class InvoiceResource extends BaseInvoiceResource
                                 ->numeric()
                                 ->prefix('Rp ')
                                 ->default(0)
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated(
                                     $updateItemTotals
                                 ),
@@ -697,7 +697,7 @@ class InvoiceResource extends BaseInvoiceResource
                                     'Isi (0) apabila tidak ada pajak.'
                                 )
                                 ->required()
-                                ->reactive()
+                                ->live(onBlur: true)
                                 ->afterStateUpdated(
                                     $updateItemTotals
                                 ),
