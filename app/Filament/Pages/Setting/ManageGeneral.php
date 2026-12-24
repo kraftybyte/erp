@@ -443,7 +443,7 @@ class ManageGeneral extends SettingsPage
                                             ->helperText('Berlaku untuk advance baru dan advance Disetujui yang belum dibayar. Advance yang sudah berjalan dengan bayar paralel tetap memakai aturannya walau ini dimatikan.'),
                                         Forms\Components\Toggle::make('kas_kecil_nota')
                                             ->label('Nota langsung memotong Kas Kecil')
-                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari Kas Kecil pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui. Buat dulu Kas Kecil di Payment Account. Bila dimatikan, nota yang sudah memakai Kas Kecil tetap mengikuti Kas Kecilnya.'),
+                                            ->helperText('Advance menjadi plafon project dan tidak dibayar di depan. Begitu nota realisasi masuk, atau expense yang ada notanya disetujui, uangnya langsung keluar dari Kas Kecil pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui. Nota yang ternyata ditransfer langsung dari bank pindah ke rekening bank itu saat mutasinya dicatat. Buat dulu Kas Kecil di Payment Account. Bila dimatikan, nota yang sudah memakai Kas Kecil tetap mengikuti Kas Kecilnya.'),
                                     ]),
                                 Forms\Components\Section::make('Foto nota & struk')
                                     ->description('Berlaku untuk foto dari form Expense, Realisasi advance, Faktur, dan bot Telegram. Screenshot, bukti transfer, dan PDF tidak pernah diolah.')

@@ -13,6 +13,7 @@ use App\Models\RealisasiItem;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\InvoicePayment;
+use App\Services\KasKecil;
 use App\Services\Telegram\Text;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -570,7 +571,8 @@ class MutationMatcher
 
         // Transaksi yang dibuat dari mutasi yang sudah dicatat bukan "dicatat manual".
         $taken = BankMutation::where('payment_account_id', $account->id)
-            ->whereBetween('mutation_date', [Carbon::parse($window[0])->subDays(40)->toDateString(), $window[1]])
+            // Nota bertanggal struk, jadi mutasinya bisa jauh sebelum atau sesudahnya.
+            ->whereBetween('mutation_date', [Carbon::parse($window[0])->subDays(self::NOTA_DAYS)->toDateString(), Carbon::parse($window[1])->addDays(self::NOTA_DAYS)->toDateString()])
             ->pluck('targets')->flatten(1)->pluck('transaction_id')->filter()->flip();
 
         $transactions = Transaction::where('payment_account_id', $account->id)
@@ -1188,7 +1190,8 @@ class MutationMatcher
      */
     private function outgoing(array $row, Collection $payees): array
     {
-        $payeeResult = $this->classify($this->payoutCandidates($row, $payees));
+        $payout      = $this->payoutCandidates($row, $payees);
+        $payeeResult = $this->classify($payout);
         $kinds       = $this->spendingKind($row);
 
         // Petty cash dengan beberapa Kas Kecil tanpa nama pemegang di berita: dipilih sendiri.
@@ -1198,11 +1201,13 @@ class MutationMatcher
                 : $this->result('review', null, [...$kinds, ...$payeeResult['candidates']]);
         }
 
-        if ($payeeResult['status'] !== 'none') {
-            return $payeeResult;
-        }
+        $nota   = $this->weigh($this->notaCandidates($row), $row['amount']);
+        $result = $this->classify($nota);
 
-        $result = $this->classify($this->weigh($this->notaCandidates($row), $row['amount']));
+        if ($payeeResult['status'] !== 'none') {
+            // Advance plafon selalu "bisa dibayar", jadi nota yang cocok tidak boleh tertutup olehnya.
+            return KasKecil::enabled() && $result['status'] !== 'none' ? $this->classify([...$payout, ...$nota]) : $payeeResult;
+        }
 
         if ($result['status'] === 'none') {
             $result['note'] = $this->projectHint($row);
@@ -1225,7 +1230,7 @@ class MutationMatcher
         $who  = $bca['sender'] !== '' ? $bca['sender'] : '';
 
         if (preg_match(self::PETTY_CASH, $text)) {
-            $boxes = \App\Services\KasKecil::forTransfer($row['description']);
+            $boxes = KasKecil::forTransfer($row['description']);
             $sure  = $boxes->count() === 1 || $boxes->where('named', true)->count() === 1;
 
             if ($boxes->isNotEmpty()) {
@@ -1268,8 +1273,9 @@ class MutationMatcher
     }
 
     /**
-     * Nota advance (item realisasi) yang nominalnya sama dan tanggalnya dekat.
-     * Hanya dikaitkan ke mutasinya: uang advance sudah dicatat saat dicairkan.
+     * Nota yang nominalnya sama dan tanggalnya dekat: item realisasi advance,
+     * atau expense yang sudah memotong Kas Kecil. Advance yang dibayar di depan
+     * hanya dikaitkan ke mutasinya; selain itu pembayarannya pindah ke rekening ini.
      */
     private function notaCandidates(array $row): array
     {
@@ -1308,13 +1314,15 @@ class MutationMatcher
             }
 
             $candidates[] = [
-                'targets'  => [['type' => 'nota', 'id' => $nota['id'], 'advance_id' => $nota['advance_id'], 'amount' => round($row['amount'], 2), 'what' => $nota['label']]],
+                'targets'  => [$nota['advance_id']
+                    ? ['type' => 'nota', 'id' => $nota['id'], 'advance_id' => $nota['advance_id'], 'amount' => round($row['amount'], 2), 'what' => $nota['label']]
+                    : ['type' => 'expense', 'id' => $nota['id'], 'amount' => round($row['amount'], 2), 'from_kas_kecil' => true]],
                 'label'    => $nota['label'],
-                'note'     => 'dikaitkan ke nota ini saja, tanpa transaksi baru',
+                'note'     => $nota['tracked'] ? 'dibayar dari rekening ini, bukan Kas Kecil; tanggalnya tetap tanggal nota' : 'dikaitkan ke nota ini saja, tanpa transaksi baru',
                 'identity' => $vendor > 0 || $project > 0,
                 'kind'     => 'exact',
                 'exact'    => true,
-                'client'   => "advance:{$nota['advance_id']}",
+                'client'   => $nota['advance_id'] ? "advance:{$nota['advance_id']}" : "expense:{$nota['id']}",
                 'days'     => $days,
                 'score'    => $score,
                 'reasons'  => $reasons,
@@ -1358,10 +1366,30 @@ class MutationMatcher
                     'amount'         => $amount,
                     'date'           => $date,
                     'dated'          => $item->receipt_date !== null,
+                    'tracked'        => KasKecil::tracks($item),
                     'tokens'         => $this->tokens($item->name . ' ' . $item->description),
                     'project_tokens' => $this->tokens($advance->projectLabel()),
                     'label'          => "Nota advance #{$advance->id} · " . Text::short($advance->projectLabel(), 40) . ' · ' . Text::short((string) $item->name, 35)
                         . $this->dated($date) . ' · ' . $this->rupiah($amount),
+                ];
+            });
+
+        Expense::with('project.deal')->whereNotNull('kas_kecil_id')->whereColumn('payment_account_id', 'kas_kecil_id')->whereIn('status', ['Dibayarkan', 'Selesai'])
+            ->whereBetween('submission_date', [$from->toDateString(), $to->toDateString()])
+            ->get()
+            ->each(function (Expense $expense) {
+                $project = ClientLabel::project($expense->project);
+
+                $this->notaPool[(string) round((float) $expense->paid)][] = [
+                    'id'             => $expense->id,
+                    'advance_id'     => null,
+                    'amount'         => (float) $expense->paid,
+                    'date'           => $expense->submission_date,
+                    'dated'          => true,
+                    'tracked'        => true,
+                    'tokens'         => $this->tokens((string) $expense->keterangan_expense),
+                    'project_tokens' => $this->tokens($project),
+                    'label'          => "Nota expense #{$expense->id} · " . Text::short((string) $expense->keterangan_expense, 45) . $this->dated($expense->submission_date) . ' · ' . $this->rupiah($expense->paid),
                 ];
             });
 
@@ -1393,17 +1421,19 @@ class MutationMatcher
         foreach ($results as $index => $result) {
             $target = $result['status'] === 'sure' ? ($result['candidates'][$result['pick']]['targets'][0] ?? null) : null;
 
-            if (($target['type'] ?? null) !== 'nota') {
+            if (($target['type'] ?? null) !== 'nota' && empty($target['from_kas_kecil'])) {
                 continue;
             }
 
-            if (isset($taken[$target['id']])) {
+            $key = "{$target['type']}:{$target['id']}";
+
+            if (isset($taken[$key])) {
                 $results[$index]['status'] = 'review';
                 $results[$index]['pick']   = null;
                 $results[$index]['note']   = 'Nota yang sama juga cocok dengan transfer lain di file ini.';
             }
 
-            $taken[$target['id']] = true;
+            $taken[$key] = true;
         }
 
         return $results;

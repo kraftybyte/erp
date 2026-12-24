@@ -107,6 +107,7 @@ class MoneyFlow
                     isset($boxes[$transaction->payment_account_id])                 => 'Dari Kas Kecil',
                     $transaction->reference_type === Transaction::REFERENCE_ADVANCE => 'Bayar advance',
                     $transaction->reference_type === Transaction::REFERENCE_EXPENSE => 'Bayar expense & gaji',
+                    $transaction->reference_type === Transaction::REFERENCE_NOTA    => 'Nota advance dibayar langsung',
                     $transaction->category === 'petty_cash'                         => 'Petty cash',
                     default                                                         => $categories[$transaction->category] ?? 'Lainnya',
                 },

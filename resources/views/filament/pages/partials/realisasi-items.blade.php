@@ -27,7 +27,9 @@
                 @if(filled($item['receipt_date'] ?? null))
                     <div class="date">Tanggal struk {{ \Carbon\Carbon::parse($item['receipt_date'])->locale('id')->translatedFormat('j M Y') }}{{ filled($item['receipt_time'] ?? null) ? ' pukul ' . str_replace(':', '.', $item['receipt_time']) : '' }}</div>
                 @endif
-                @if(filled($batch['kas_kecil'] ?? null))
+                @if(filled($item['bank'] ?? null))
+                    <div class="date">Dibayar langsung dari {{ $item['bank'] }}</div>
+                @elseif(filled($batch['kas_kecil'] ?? null))
                     <div class="date">{{ $item['cut'] ? 'Dipotong dari ' . $batch['kas_kecil'] : 'Belum dipotong dari ' . $batch['kas_kecil'] }}</div>
                 @endif
                 @if(filled($item['description']))

@@ -1439,7 +1439,7 @@ class BankStatementFlow
         }
 
         if (isset($target['what'])) {
-            return '➡️ ' . e(Text::short((string) $target['what'], 90)) . ': ' . ($target['type'] === 'nota' ? 'dikaitkan ke nota' : 'dicatat ' . $this->rupiah($target['amount']));
+            return '➡️ ' . e(Text::short((string) $target['what'], 90)) . ': ' . ($target['type'] === 'nota' ? (empty($target['transaction_id']) ? 'dikaitkan ke nota' : 'dibayar dari rekening ini, tanggal nota tetap') : 'dicatat ' . $this->rupiah($target['amount']));
         }
 
         if (! isset($target['id'])) {

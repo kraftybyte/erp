@@ -765,7 +765,7 @@ class RealisasiService
      */
     public function getBatchesWithDetails(Advance $advance): \Illuminate\Support\Collection
     {
-        return Realisasi::with(['items.files', 'uploadedBy', 'kasKecil'])
+        return Realisasi::with(['items.files', 'items.bankAccount', 'uploadedBy', 'kasKecil'])
             ->where('advance_id', $advance->id)
             ->orderBy('batch_number')
             ->get();
@@ -801,6 +801,7 @@ class RealisasiService
                     'receipt_date' => $i->receipt_date?->toDateString(),
                     'receipt_time' => $i->receipt_time ? substr($i->receipt_time, 0, 5) : null,
                     'cut' => isset($cut[$i->id]),
+                    'bank' => $i->bankAccount?->name,
                     'files' => $i->files->map(fn (RealisasiFile $f) => [
                         'id' => $f->id,
                         'original_name' => $f->original_name,
