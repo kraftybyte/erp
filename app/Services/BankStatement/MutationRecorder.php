@@ -16,6 +16,7 @@ use App\Models\Transaction;
 use App\Models\UnprovenPayment;
 use App\Models\User;
 use App\Services\InvoicePayment;
+use App\Services\KasKecil;
 use App\Services\PaymentDate;
 use App\Services\Payout;
 use App\Services\ProformaConversion;
@@ -30,7 +31,7 @@ use Illuminate\Support\Str;
  * InvoicePayment, expense/advance lewat Payout (jalur yang sama dengan ERP),
  * dengan tanggal transaksi = tanggal mutasi. Gaji/lembur/fee freelance
  * menjadi expense baru yang langsung dibayar; petty cash menjadi uang keluar
- * rekening, atau pindah ke Kas Kecil pemegangnya bila ada; nota advance hanya dikaitkan (tanpa transaksi). Pembayaran yang sudah dicatat
+ * rekening, atau pindah ke Kas Kecil pemegangnya bila ada; nota advance dikaitkan (dan pembayarannya pindah dari Kas Kecil ke rekening ini, lihat linkNota). Pembayaran yang sudah dicatat
  * manual di ERP tidak dicatat lagi, tetapi dikaitkan ke mutasinya dan
  * tanggalnya disamakan dengan tanggal bank.
  *
@@ -108,7 +109,7 @@ class MutationRecorder
             }
 
             if ($target['type'] === 'nota') {
-                $targets[] = $this->linkNota($target);
+                $targets[] = $this->linkNota($account, $target);
 
                 continue;
             }
@@ -127,7 +128,9 @@ class MutationRecorder
 
             match ($target['type']) {
                 'invoice' => $this->payments->pay(Invoice::findOrFail($target['id']), (float) $target['amount'], $account, $by, $date, self::SOURCE),
-                'expense' => $this->payout->expense(Expense::findOrFail($target['id']), (float) $target['amount'], $account, $by, ['reference' => $reference], $date),
+                'expense' => ! empty($target['from_kas_kecil'])
+                    ? KasKecil::expenseFromBank(Expense::findOrFail($target['id']), $account, $reference)
+                    : $this->payout->expense(Expense::findOrFail($target['id']), (float) $target['amount'], $account, $by, ['reference' => $reference], $date),
                 'advance' => $this->payout->advance(Advance::findOrFail($target['id']), (float) $target['amount'], $account, $by, ['reference_number' => $reference], $date),
             };
 
@@ -163,7 +166,10 @@ class MutationRecorder
             throw new PaymentDateException('Pembayaran yang sudah tercatat ini sudah dikaitkan ke mutasi lain.');
         }
 
-        $this->dates->move($payment, $date);
+        // Nota tetap pada tanggal struknya, bukan tanggal bank.
+        if ($payment->reference_type !== Transaction::REFERENCE_NOTA) {
+            $this->dates->move($payment, $date);
+        }
 
         return [
             'type'           => $payment->reference_type ?? Transaction::REFERENCE_MANUAL,
@@ -175,18 +181,22 @@ class MutationRecorder
     }
 
     /**
-     * Transfer vendor yang notanya sudah ada di advance: dikaitkan saja, karena
-     * uang advance sudah dicatat saat dicairkan. Satu nota satu transfer.
+     * Transfer vendor yang notanya sudah ada di advance. Advance dibayar di
+     * depan: dikaitkan saja, karena uangnya sudah dicatat saat dicairkan.
+     * Advance plafon: potongannya pindah dari Kas Kecil ke rekening ini,
+     * tanggalnya tetap tanggal nota. Satu nota satu transfer.
      */
-    private function linkNota(array $target): array
+    private function linkNota(PaymentAccount $account, array $target): array
     {
-        $item = RealisasiItem::with('realizasi')->findOrFail((int) $target['id']);
+        $item = RealisasiItem::with('realizasi.advance')->findOrFail((int) $target['id']);
 
         if (isset(MutationMatcher::linkedNotaIds()[$item->id])) {
             throw new PayoutException('Nota ini sudah dikaitkan ke mutasi lain.');
         }
 
-        return ['type' => 'nota', 'id' => $item->id, 'advance_id' => $item->realizasi?->advance_id, 'amount' => (float) $target['amount'], 'what' => (string) ($target['what'] ?? "Nota #{$item->id}")];
+        $transaction = KasKecil::tracks($item) ? KasKecil::notaFromBank($item, $account) : null;
+
+        return array_filter(['transaction_id' => $transaction]) + ['type' => 'nota', 'id' => $item->id, 'advance_id' => $item->realizasi?->advance_id, 'amount' => (float) $target['amount'], 'what' => (string) ($target['what'] ?? "Nota #{$item->id}")];
     }
 
     /**
@@ -251,7 +261,7 @@ class MutationRecorder
 
         // Petty cash ke Kas Kecil pemegangnya: uangnya pindah, bukan keluar.
         if ($target['type'] === 'petty_cash' && ($box = PaymentAccount::kasKecil()->find($target['kas_kecil_id'] ?? null))) {
-            \App\Services\KasKecil::receive($box, $transaction, $by);
+            KasKecil::receive($box, $transaction, $by);
         }
 
         return $transaction->id;

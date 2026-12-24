@@ -7,12 +7,16 @@ use App\Filament\Resources\AdvanceResource\Pages\RealisasiAdvance;
 use App\Filament\Resources\ExpenseResource\Pages\CreateExpense;
 use App\Filament\Resources\ExpenseResource\Pages\ListExpenses;
 use App\Models\Advance;
+use App\Models\BankMutation;
 use App\Models\Expense;
 use App\Models\PaymentAccount;
 use App\Models\Realisasi;
 use App\Models\Transaction;
+use App\Models\UnprovenPayment;
 use App\Models\User;
 use App\Services\AdvanceParallel;
+use App\Services\BankStatement\MutationMatcher;
+use App\Services\BankStatement\MutationRecorder;
 use App\Services\KasKecil;
 use App\Services\Payout;
 use App\Services\RealisasiService;
@@ -254,6 +258,104 @@ class KasKecilNotaTest extends TestCase
 
         $this->actingAs($this->user('super_admin'));
         Livewire::test(ManageGeneral::class)->assertFormSet(['kas_kecil_nota' => true]);
+    }
+
+    /** Transfer bank yang cocok dengan nota: potongannya pindah dari Kas Kecil ke bank, tanggal nota tetap. */
+    public function test_transfer_bank_memindahkan_potongan_nota_dan_tanggalnya_tetap(): void
+    {
+        $bank    = $this->account('Bank Tes', PaymentAccount::TYPE_BANK, 'PT');
+        $vendor  = 'WARSONO' . Str::upper(Str::random(4));
+        $date    = today()->subDays(6)->toDateString();
+        $advance = $this->advance(1_427_313);
+        $this->batch($advance, 427_313, ['name' => "Plat galvanis {$vendor}", 'receipt_date' => $date]);
+        $expense = $this->expense(613_313, ['keterangan_expense' => "Tinta {$vendor}", 'submission_date' => $date]);
+        $expense->update(['status' => 'Disetujui']);
+        $this->assertBalance(10_000_000 - 427_313 - 613_313);
+
+        $rows    = [$this->row(427_313, "TRSF E-BANKING DB PLAT GALVANIS {$vendor}"), $this->row(613_313, "TRSF E-BANKING DB TINTA {$vendor}")];
+        $results = app(MutationMatcher::class)->match($rows, $bank);
+        $this->assertSame(['sure', 'sure'], array_column($results, 'status'));
+        $this->assertStringContainsString('bukan Kas Kecil', $results[0]['candidates'][0]['note']);
+
+        $outcome = $this->record($bank, $rows, $results);
+        $this->assertSame([], $outcome['failed']);
+        $this->assertBalance(10_000_000);
+        $this->assertEqualsWithDelta(10_000_000 - 427_313 - 613_313, (float) $bank->fresh()->current_balance, 0.01);
+
+        $cut     = $this->cuts($advance)->sole();
+        $payment = Transaction::where('reference_type', 'expense')->where('reference_id', $expense->id)->sole();
+        $this->assertSame([$bank->id, $date], [$cut->payment_account_id, $cut->transaction_date->toDateString()]);
+        $this->assertSame([$bank->id, $date], [$payment->payment_account_id, $payment->transaction_date->toDateString()]);
+        $this->assertSame([$cut->id, $payment->id], array_map(fn ($item) => $item['targets'][0]['transaction_id'], $outcome['recorded']));
+        $this->assertEquals(427_313, $advance->fresh()->paid);
+
+        // Diunggah ulang, atau transfer lain senilai sama: tidak dicatat atau ditawarkan lagi.
+        $again = app(MutationMatcher::class)->match([$rows[0], $this->row(427_313, "TRSF E-BANKING DB PLAT GALVANIS {$vendor}")], $bank);
+        $this->assertSame(['duplicate', 'none'], array_column($again, 'status'));
+
+        // Batch diubah: tetap dari bank. Expense diubah: tidak kembali ke Kas Kecil.
+        $batch = Realisasi::where('advance_id', $advance->id)->sole();
+        app(RealisasiService::class)->updateBatch($batch, 'catatan', [], box: $this->box->id);
+        $expense->fresh()->update(['submission_date' => today()->subDays(7)]);
+        $this->assertBalance(10_000_000);
+        $this->actingAs($this->finance);
+        Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])->assertSee('Dibayar langsung dari Bank Tes');
+
+        // Notanya dihapus: transfernya kembali ke Pembayaran tanpa bukti.
+        app(RealisasiService::class)->deleteBatch($batch->fresh());
+        $this->assertSame($rows[0]['key'], UnprovenPayment::where('payment_account_id', $bank->id)->sole()->fingerprint);
+        $this->assertFalse(BankMutation::where('fingerprint', $rows[0]['key'])->exists());
+        $this->assertEqualsWithDelta(10_000_000 - 613_313, (float) $bank->fresh()->current_balance, 0.01);
+    }
+
+    public function test_transfer_untuk_nota_yang_ditahan_belum_dipotong_atau_sudah_dibayar(): void
+    {
+        $bank    = $this->account('Bank Tes', PaymentAccount::TYPE_BANK, 'PT');
+        $vendor  = 'WARSONO' . Str::upper(Str::random(4));
+
+        // Nominal besar tanpa Kas Kecil: transfernya langsung dicatat sebagai uang keluar bank.
+        $advance = $this->advance(5_000_000);
+        app(RealisasiService::class)->createBatch($advance, ['uploaded_by' => $this->owner->id, 'kas_kecil_id' => null], [['name' => "Videotron {$vendor}", 'price' => 4_113_313]]);
+        $row = $this->row(4_113_313, "TRSF E-BANKING DB VIDEOTRON {$vendor}");
+        $this->assertSame([], $this->record($bank, [$row], app(MutationMatcher::class)->match([$row], $bank))['failed']);
+        $this->assertEqualsWithDelta(10_000_000 - 4_113_313, (float) $bank->fresh()->current_balance, 0.01);
+        $this->assertSame('exact_match', app(RealisasiService::class)->evaluateStatus($advance->fresh())['status']);
+
+        // Melewati plafon: ditolak sampai disetujui, lalu masuk ke bank.
+        $batch  = $this->batch($advance, 1_213_313, ['name' => "Rangka {$vendor}"]);
+        $over   = $this->row(1_213_313, "TRSF E-BANKING DB RANGKA {$vendor}");
+        $target = ['type' => 'nota', 'id' => $batch->items()->sole()->id, 'advance_id' => $advance->id, 'amount' => 1_213_313, 'what' => 'Rangka'];
+        $record = fn () => app(MutationRecorder::class)->record($bank, $this->finance, [['row' => $over, 'targets' => [$target]]], 'tes');
+        $this->assertStringContainsString('melewati plafon', $record()['failed'][0]['reason']);
+        $this->assertFalse(BankMutation::where('fingerprint', $over['key'])->exists());
+        $this->assertNull($batch->items()->sole()->bank_account_id);
+
+        $this->actingAs($this->finance);
+        app(RealisasiService::class)->approveOverrun($advance->fresh());
+        $this->assertBalance(10_000_000 - 1_213_313);
+        $this->assertSame([], $record()['failed']);
+        $this->assertBalance(10_000_000);
+        $this->assertEquals(5_326_626, $advance->fresh()->paid);
+
+        // Sudah tertutup pembayaran advance: dikaitkan saja, tanpa uang keluar kedua.
+        $paid = $this->advance(2_000_000);
+        app(Payout::class)->advance($paid, 317_313, $bank, $this->finance);
+        $item = $this->batch($paid, 317_313)->items()->sole();
+        $before = (float) $bank->fresh()->current_balance;
+        $linked = app(MutationRecorder::class)->record($bank, $this->finance, [['row' => $this->row(317_313, 'TRSF'), 'targets' => [['type' => 'nota', 'id' => $item->id, 'amount' => 317_313]]]], 'tes');
+        $this->assertArrayNotHasKey('transaction_id', $linked['recorded'][0]['targets'][0]);
+        $this->assertSame($before, (float) $bank->fresh()->current_balance);
+        $this->assertNull($item->fresh()->bank_account_id);
+    }
+
+    private function row(int $amount, string $description): array
+    {
+        return ['key' => sha1(Str::random(20)), 'date' => today()->subDays(4)->toDateString(), 'direction' => 'out', 'amount' => (float) $amount, 'description' => $description, 'balance' => null];
+    }
+
+    private function record(PaymentAccount $bank, array $rows, array $results): array
+    {
+        return app(MutationRecorder::class)->record($bank, $this->finance, array_map(fn ($row, $result) => ['row' => $row, 'targets' => $result['candidates'][$result['pick']]['targets']], $rows, $results), 'tes');
     }
 
     private function setting(bool $on): void

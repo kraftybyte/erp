@@ -22,6 +22,7 @@ class RealisasiItem extends Model
         'subtotal',
         'receipt_date',
         'receipt_time',
+        'bank_account_id',
     ];
 
     protected $casts = [
@@ -36,6 +37,12 @@ class RealisasiItem extends Model
     public function realizasi(): BelongsTo
     {
         return $this->belongsTo(Realisasi::class, 'realisasi_id');
+    }
+
+    /** Rekening bank yang membayar nota ini langsung; null = mengikuti batch-nya. */
+    public function bankAccount(): BelongsTo
+    {
+        return $this->belongsTo(PaymentAccount::class, 'bank_account_id');
     }
 
     public function files(): HasMany

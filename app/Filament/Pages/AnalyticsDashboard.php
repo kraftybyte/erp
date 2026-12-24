@@ -447,7 +447,8 @@ class AnalyticsDashboard extends Page
             return [];
         }
 
-        $paidFromBank = \App\Models\Transaction::where('reference_type', 'expense')->pluck('reference_id')->flip();
+        $paidFromBank = \App\Models\Transaction::where('reference_type', 'expense')
+            ->whereNotIn('payment_account_id', \App\Models\PaymentAccount::kasKecil()->select('id'))->pluck('reference_id')->flip();
         $linkedNota   = \App\Services\BankStatement\MutationMatcher::linkedNotaIds();
         $used         = $lines->filter(fn (array $line) => $line['type'] === 'expense'
             ? ! in_array($line['category'], \App\Enums\FinanceCategory::payroll(), true) && ! isset($paidFromBank[$line['id']])
