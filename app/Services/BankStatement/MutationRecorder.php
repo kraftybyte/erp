@@ -202,18 +202,21 @@ class MutationRecorder
     /**
      * Gaji, lembur, atau fee freelance: expense baru atas nama yang mencatat,
      * langsung dibayar dari rekening ini. Tanpa notifikasi pengajuan dan
-     * tombol Setujui/Tolak: ini pembukuan transfer yang sudah terjadi.
+     * tombol Setujui/Tolak: ini pembukuan transfer yang sudah terjadi. Dipakai juga
+     * untuk struk yang diunggah di Pembayaran tanpa bukti (UnprovenReceipt), yang
+     * membawa file dan tanggal struknya.
      */
     private function newExpense(PaymentAccount $account, User $by, array $target, Carbon $date, string $reference): array
     {
-        if (! in_array($target['category'] ?? null, FinanceCategory::payroll(), true) || (float) $target['amount'] <= 0) {
+        if (! FinanceCategory::tryFrom((string) ($target['category'] ?? '')) || (float) $target['amount'] <= 0) {
             throw new PayoutException('Kategori expense dari mutasi tidak dikenal.');
         }
 
         $expense = Expense::withoutEvents(function () use ($account, $by, $target, $date, $reference) {
             $expense = Expense::create([
                 'user_id'            => $by->id,
-                'submission_date'    => $date->toDateString(),
+                'submission_date'    => $target['receipt_date'] ?? $date->toDateString(),
+                'attachment'         => $target['attachment'] ?? null,
                 'category'           => $target['category'],
                 'keterangan_expense' => Str::limit((string) $target['description'], 250, ''),
                 'amount'             => (float) $target['amount'],

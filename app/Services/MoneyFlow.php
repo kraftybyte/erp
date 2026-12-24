@@ -42,7 +42,7 @@ class MoneyFlow
      * expense (semua status kecuali ditolak, sebesar nominal notanya) dan satu
      * per item realisasi advance.
      *
-     * @return Collection<int, array{type: string, date: ?string, amount: float, category: string, project: string, person: string, items: array}>
+     * @return Collection<int, array{id: int, advance_id: ?int, type: string, label: string, date: ?string, amount: float, category: string, project: string, person: string, items: array}>
      */
     public static function outLines(ReportPeriod $range): Collection
     {
@@ -52,6 +52,8 @@ class MoneyFlow
             ->map(fn (Expense $expense) => [
                 'id'       => $expense->id,
                 'type'     => 'expense',
+                'advance_id' => null,
+                'label'    => (string) $expense->keterangan_expense,
                 'date'     => $expense->submission_date?->toDateString(),
                 'amount'   => (float) $expense->amount,
                 'category' => $expense->category ?: 'Tanpa kategori',
@@ -71,6 +73,8 @@ class MoneyFlow
                 return [
                     'id'       => $item->id,
                     'type'     => 'advance',
+                    'advance_id' => $advance->id,
+                    'label'    => (string) $item->name,
                     'date'     => ($item->receipt_date ?? $item->realizasi->created_at)?->toDateString(),
                     'amount'   => (float) $item->subtotal,
                     'category' => $advance->category ?: 'Tanpa kategori',

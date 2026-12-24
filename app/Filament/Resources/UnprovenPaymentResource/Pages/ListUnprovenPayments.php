@@ -17,7 +17,7 @@ class ListUnprovenPayments extends ListRecords
 
     public function getSubheading(): ?string
     {
-        return 'Uang keluar di mutasi rekening yang belum ada nota, expense, atau advance-nya. Unggah notanya di advance project-nya, lalu Cocokkan. Baris hilang dari daftar setelah dicatat.';
+        return 'Uang keluar di mutasi rekening yang belum ada nota, expense, atau advance-nya. Punya struknya: Unggah struk. Notanya sudah ada di ERP: Cocokkan. Baris hilang dari daftar setelah dicatat.';
     }
 
     protected function getHeaderActions(): array
