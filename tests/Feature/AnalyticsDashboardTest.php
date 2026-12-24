@@ -160,6 +160,61 @@ class AnalyticsDashboardTest extends TestCase
         $this->assertSame(['Jan 2020'], $page->getSpendingReport()['trend']->pluck('label')->all());
     }
 
+    /**
+     * Cocokkan per bulan: uang keluar rekening dibanding nota, selisihnya
+     * "belum ada nota", plus mutasi keluar yang belum ada buktinya. Maret 2020
+     * supaya tidak bercampur dengan data lain.
+     */
+    public function test_cocokkan_per_bulan_keluar_rekening_vs_nota(): void
+    {
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $admin = $this->employee('Admin');
+        $admin->assignRole('super_admin');
+        $this->actingAs($admin);
+        $sari    = $this->employee('Sari');
+        $account = \App\Models\PaymentAccount::create(['name' => 'Rekening Tes ' . Str::random(4), 'bank_name' => 'BCA', 'account_number' => '5', 'account_holder' => 'Tes', 'initial_balance' => 0, 'is_active' => true]);
+        $tx      = fn (array $attributes) => \App\Models\Transaction::create($attributes + ['payment_account_id' => $account->id, 'description' => 'Tes']);
+
+        // Advance dibayar 1 jt, notanya baru 600 rb.
+        $advance = Advance::create(['user_id' => $sari->id, 'submission_date' => '2020-03-02', 'category' => 'Produksi', 'amount' => 1_000_000, 'paid' => 1_000_000, 'status' => Advance::STATUS_DIBAYARKAN, 'paid_at' => '2020-03-05']);
+        $tx(['type' => 'out', 'category' => 'operational', 'reference_type' => 'advance', 'reference_id' => $advance->id, 'amount' => 1_000_000, 'transaction_date' => '2020-03-05']);
+        app(RealisasiService::class)->createBatch($advance, ['uploaded_by' => $sari->id], [['name' => 'Sewa kamera', 'quantity' => 1, 'price' => 600_000, 'receipt_date' => '2020-03-10']]);
+        // Expense dibayar dari rekening; petty cash 500 rb, notanya 200 rb.
+        $paid = $this->expense($sari, 'Transport', 300_000, 'Dibayarkan', '2020-03-03');
+        $tx(['type' => 'out', 'category' => 'operational', 'reference_type' => 'expense', 'reference_id' => $paid->id, 'amount' => 300_000, 'transaction_date' => '2020-03-04']);
+        $tx(['type' => 'out', 'category' => 'petty_cash', 'reference_type' => 'bank_mutation', 'amount' => 500_000, 'transaction_date' => '2020-03-06']);
+        $this->expense($sari, 'Konsumsi', 200_000, 'Pending', '2020-03-07');
+        $tx(['type' => 'in', 'category' => 'invoice', 'reference_type' => 'invoice', 'amount' => 2_000_000, 'transaction_date' => '2020-03-15']);
+        // Mutasi keluar tanpa bukti: yang sudah beres tidak dihitung.
+        foreach ([[150_000, null], [90_000, now()]] as [$amount, $resolved]) {
+            \App\Models\UnprovenPayment::create(['payment_account_id' => $account->id, 'fingerprint' => Str::random(40), 'mutation_date' => '2020-03-20', 'amount' => $amount, 'description' => 'TRSF E-BANKING DB', 'resolved_at' => $resolved]);
+        }
+
+        $page = app(AnalyticsDashboard::class);
+        $page->dateRange = 'custom';
+        $page->dateFrom  = '2020-03-01';
+        $page->dateTo    = '2020-03-31';
+        $march = $page->getSpendingReport()['trend']->firstWhere('key', '2020-03');
+
+        $this->assertEquals([2_000_000, 1_800_000, 1_100_000, 1, 150_000], [$march['in'], $march['bank_out'], $march['out'], $march['unproven'], $march['unproven_amount']]);
+
+        $page->reconMonth = '2020-03';
+        $recon = $page->getSpendingReport()['recon'];
+
+        $this->assertSame([['Bayar advance', 1_000_000.0], ['Petty cash', 500_000.0], ['Bayar expense & gaji', 300_000.0]], $recon['bank']->map(fn ($row) => [$row['label'], $row['amount']])->all());
+        $this->assertSame([['Nota advance', 600_000.0], ['Nota expense', 500_000.0]], $recon['nota']->map(fn ($row) => [$row['label'], $row['amount']])->all());
+        $this->assertSame([[$advance->id, 1_000_000.0, 400_000.0]], $recon['advances']->map(fn ($row) => [$row['advance']->id, $row['paid'], $row['missing']])->all());
+
+        Livewire::withQueryParams(['activeTab' => 'expenses'])->test(AnalyticsDashboard::class)
+            ->set('dateRange', 'custom')->set('dateFrom', '2020-03-01')->set('dateTo', '2020-03-31')
+            ->assertSee('Cocokkan per bulan')
+            ->assertDontSee('Rincian Maret 2020')
+            ->set('reconMonth', '2020-03')
+            ->assertSee('Rincian Maret 2020')
+            ->assertSee('Advance dibayar bulan ini')
+            ->assertSee('Lihat dan cocokkan');
+    }
+
     public function test_tab_advance_lama_dibuka_sebagai_laporan_advance_expense(): void
     {
         Filament::setCurrentPanel(Filament::getPanel('admin'));
