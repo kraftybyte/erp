@@ -87,6 +87,9 @@ class GeneralSettings extends Settings
     // Nota (realisasi advance dan expense) langsung memotong Kas Kecil (App\Services\KasKecil).
     public mixed $kas_kecil_nota = false;
 
+    // Rekening bank yang dipotong nota tanpa Kas Kecil; null = Kas Kecil pemegangnya.
+    public mixed $nota_account_id = null;
+
     // Slip gaji bulanan (Settings → General → Gaji)
     public mixed $payroll_auto_generate = false;
     public mixed $payroll_generate_day = 25;
