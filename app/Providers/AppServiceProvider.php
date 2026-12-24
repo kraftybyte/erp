@@ -130,6 +130,17 @@ class AppServiceProvider extends ServiceProvider
             return $this->formatStateUsing(fn ($state) => is_numeric($state) ? \App\Helpers\Money::signed($state) : $state);
         });
 
+        // Email klien boleh kosong; "-" (tidak punya email) juga diterima.
+        \Filament\Forms\Components\TextInput::macro('emailOrDash', function () {
+            /** @var \Filament\Forms\Components\TextInput $this */
+            return $this->inputMode('email')
+                ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail) {
+                    if (filled($value) && trim($value) !== '-' && ! filter_var(trim($value), FILTER_VALIDATE_EMAIL)) {
+                        $fail('Format email tidak benar. Kosongkan atau isi "-" bila tidak ada.');
+                    }
+                });
+        });
+
         Table::configureUsing(function (Table $table): void {
             $table
                 ->emptyStateHeading('No data yet')

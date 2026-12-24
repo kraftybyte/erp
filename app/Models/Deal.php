@@ -30,6 +30,12 @@ class Deal extends Model
         'product_id',
     ];
 
+    /** Email tidak wajib: kosong disimpan sebagai "-", dari form, convert, import, maupun otomatis. */
+    protected static function booted(): void
+    {
+        static::saving(fn (self $record) => $record->email = filled($record->email) ? trim($record->email) : '-');
+    }
+
     public function product()
     {
         return $this->belongsToMany(Product::class, 'deal_product', 'deal_id', 'product_id');

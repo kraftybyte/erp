@@ -160,7 +160,7 @@ class QuotationResource extends Resource
                                     ->first();
 
                             $set('telephone', $kontak->telephone ?? null);
-                            $set('email', $kontak->email ?? null);
+                            $set('email', \App\Helpers\ClientLabel::email($kontak?->email));
                         })
                         ->columnSpanFull(),
 
@@ -190,7 +190,7 @@ class QuotationResource extends Resource
 
                     Forms\Components\TextInput::make('email')
                         ->label('Email')
-                        ->email()
+                        ->emailOrDash()
                         ->maxLength(255),
                 ])
                 ->columns(2),

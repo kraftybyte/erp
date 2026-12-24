@@ -43,9 +43,10 @@ class LeadsResource extends Resource
                 ->required()
                 ->maxLength(255),
 
-                // Boleh kosong; bila diisi harus berformat email.
+                // Tidak wajib: kosong disimpan sebagai "-" (lihat model Leads).
                 Forms\Components\TextInput::make('email')
-                ->email()
+                ->emailOrDash()
+                ->default('-')
                 ->maxLength(255),
 
                 Forms\Components\TextInput::make('telephone')
@@ -101,6 +102,7 @@ class LeadsResource extends Resource
                     ->label('Nama Perusahaan'),
                 Tables\Columns\TextColumn::make('email')
                     ->searchable()
+                    ->placeholder('-')
                     ->label('Email'),
                 Tables\Columns\TextColumn::make('telephone')
                     ->searchable()
@@ -157,7 +159,7 @@ class LeadsResource extends Resource
                             ->schema([
                                 Forms\Components\Textarea::make('alamat')
                                     ->label('Tambah Alamat Lengkap')
-                                    ->required()
+                                    ->default('-')
                                     ->maxLength(255),
                                 Forms\Components\TextInput::make('NPWP')
                                     ->label('Tambah No. NPWP'),
@@ -175,8 +177,8 @@ class LeadsResource extends Resource
                     ->action(function (Leads $record, array $data) {
 
                         $deal = Deal::create([
-                            'alamat' => $data['alamat'],
-                            'NPWP' => $data['NPWP'],
+                            'alamat' => filled($data['alamat'] ?? null) ? $data['alamat'] : '-',
+                            'NPWP' => $data['NPWP'] ?? null,
                             'status' => $data['status'],
                             'lead_id' => $record->id,
                             'nama_pic' => $record->nama_pic,

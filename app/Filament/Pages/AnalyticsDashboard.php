@@ -29,9 +29,6 @@ class AnalyticsDashboard extends Page
 {
     use HasPageShield, WithPagination;
 
-    protected $paginationTheme = 'bootstrap';
-    protected $pageName = 'advances_page';
-
     protected static ?string $navigationIcon = 'heroicon-o-presentation-chart-line';
     protected static ?string $navigationLabel = 'Financial Analytics';
     protected static ?string $title = 'Analytics';
@@ -81,6 +78,7 @@ class AnalyticsDashboard extends Page
     public function setDateRange(string $range): void
     {
         $this->dateRange = $range;
+        $this->firstPages();
         $now = Carbon::now();
 
         switch ($range) {
@@ -114,50 +112,85 @@ class AnalyticsDashboard extends Page
         }
     }
 
+    /** Tanggal diketik sendiri: tombol periode tidak lagi menyala, dan tabel kembali ke halaman 1. */
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['dateFrom', 'dateTo'], true)) {
+            $this->dateRange = 'custom';
+            $this->firstPages();
+        }
+    }
+
+    private function firstPages(): void
+    {
+        foreach (['transactions_page', 'assets_page', 'projects_page'] as $page) {
+            $this->resetPage($page);
+        }
+    }
+
+    /** Periode yang dipakai semua tab. Tanggal yang dikosongkan = awal / akhir bulan ini. */
+    public function period(): ReportPeriod
+    {
+        $date = function (?string $value, Carbon $default): Carbon {
+            try {
+                return filled($value) ? Carbon::parse($value) : $default;
+            } catch (\Throwable) {
+                return $default;
+            }
+        };
+
+        return ReportPeriod::between($date($this->dateFrom, now()->startOfMonth()), $date($this->dateTo, now()->endOfMonth()));
+    }
+
     // ============================================
     // OVERVIEW DATA
     // ============================================
 
     public function getOverviewData(): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
-        $startOfMonth = Carbon::now()->startOfMonth();
-        $startOfYear = Carbon::now()->startOfYear();
-
+        $period = $this->period();
         $unpaid = $this->unpaid($this->invoices());
+        $in     = MoneyFlow::inLines($period);
+        $out    = MoneyFlow::outLines($period);
 
-        // Cache leads counts
-        $totalLeads = Leads::count();
+        $totalLeads     = Leads::count();
         $convertedLeads = Leads::where('is_converted', true)->count();
+        $overrun        = app(FinanceOverview::class)->openAdvances()
+            ->filter(fn (array $row) => $row['overrun'] > 0 && ! $row['advance']->overrun_approved_by);
+        $unproven       = \App\Models\UnprovenPayment::unresolved();
 
         return [
-            // Leads
+            'period' => $period->label(),
+
             'leads' => [
                 'total' => $totalLeads,
-                'period' => Leads::whereBetween('created_at', [$startDate, $endDate])->count(),
+                'period' => $period->apply(Leads::query(), 'created_at')->count(),
                 'converted' => $convertedLeads,
                 'conversion_rate' => $totalLeads > 0 ? round($convertedLeads / $totalLeads * 100, 1) : 0,
             ],
 
-            // Deals
             'deals' => [
-                'total' => Deal::count(),
                 'active' => Deal::whereNotIn('status', ['Selesai', 'Hold', 'Kalah'])->count(),
-                'completed' => Deal::where('status', 'Selesai')->count(),
-                'period' => Deal::whereBetween('created_at', [$startDate, $endDate])->count(),
+                'period' => $period->apply(Deal::query(), 'created_at')->count(),
             ],
 
             // Pendapatan = uang yang diterima dari invoice, menurut tanggal bayar (termasuk bayar sebagian).
             'revenue' => [
                 'all_time' => $this->received(ReportPeriod::all()),
-                'year_to_date' => $this->received(ReportPeriod::between($startOfYear, now())),
-                'period' => $this->received(ReportPeriod::between($startDate, $endDate)),
+                'period' => $this->received($period),
                 'pending' => (float) $unpaid->sum(fn (Invoice $invoice) => FinanceOverview::invoiceUnpaid($invoice)),
                 'pending_count' => $unpaid->count(),
             ],
 
-            // Expenses
+            // Sama dengan tab Advance & Expense: masuk menurut tanggal bayar, keluar menurut tanggal struk.
+            'money' => [
+                'in' => (float) $in->sum('amount'),
+                'in_other' => (float) $in->where('client', false)->sum('amount'),
+                'out' => (float) $out->sum('amount'),
+                'expense' => (float) $out->where('type', 'expense')->sum('amount'),
+                'advance' => (float) $out->where('type', 'advance')->sum('amount'),
+            ],
+
             'expenses' => [
                 // Nota expense semua waktu, tanpa yang ditolak (sama dengan uang keluar).
                 'all_time' => Expense::where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'Ditolak'))->sum('amount'),
@@ -165,54 +198,33 @@ class AnalyticsDashboard extends Page
                 'pending_count' => Expense::where('status', 'Pending')->count(),
             ],
 
-            // Advances
             'advances' => [
                 // Nota realisasi advance semua waktu, bukan uang advance yang dicairkan.
                 'all_time' => (float) RealisasiItem::whereHas('realizasi.advance', fn ($query) => $query->where('status', '!=', Advance::STATUS_DITOLAK))->sum('subtotal'),
                 'pending' => Advance::where('status', 'Pending')->sum('amount'),
                 'pending_count' => Advance::where('status', 'Pending')->count(),
-                'recent' => Advance::with('user')
-                    ->whereBetween('submission_date', [$startDate, $endDate])
-                    ->orderBy('submission_date', 'desc')
+                // Nota di atas plafon yang belum disetujui.
+                'overrun' => (float) $overrun->sum('overrun'),
+                'overrun_count' => $overrun->count(),
+                'recent' => $period->apply(Advance::with('user'), 'submission_date')
+                    ->orderByDesc('submission_date')
+                    ->orderByDesc('id')
                     ->limit(10)
                     ->get(),
             ],
 
-            // Balance
-            'balance' => [
-                'total' => PaymentAccount::active()->get()->sum(fn($a) => $a->getAvailableBalance()),
-                'accounts' => PaymentAccount::active()->count(),
-                // Sama dengan tab Advance & Expense: masuk menurut tanggal bayar, keluar menurut nota.
-                'monthly_in' => (float) MoneyFlow::inLines(ReportPeriod::between($startOfMonth, now()))->sum('amount'),
-                'monthly_out' => (float) MoneyFlow::outLines(ReportPeriod::between($startOfMonth, now()))->sum('amount'),
-            ],
+            // Uang keluar di mutasi bank yang belum ada notanya.
+            'unproven' => ['count' => (clone $unproven)->count(), 'amount' => (float) $unproven->sum('amount')],
 
-            // Tasks
-            'tasks' => [
-                'completed' => Task::where('status', 'done')->whereBetween('selesai_task', [$startOfMonth, now()])->count(),
-                'in_progress' => Task::whereIn('status', ['log', 'process', 'review'])->count(),
-                'overdue' => Task::whereIn('status', ['log', 'process', 'review'])->where('selesai_task', '<', now())->count(),
-            ],
-
-            // Payment Accounts
-            'accounts' => PaymentAccount::active()
-                ->select('payment_accounts.*')
-                ->selectSub(function ($query) {
-                    $query->selectRaw('COALESCE(SUM(CASE WHEN type = "in" THEN amount ELSE 0 END), 0)')
-                        ->from('transactions')
-                        ->whereColumn('payment_account_id', 'payment_accounts.id');
-                }, 'total_in')
-                ->selectSub(function ($query) {
-                    $query->selectRaw('COALESCE(SUM(CASE WHEN type = "out" THEN amount ELSE 0 END), 0)')
-                        ->from('transactions')
-                        ->whereColumn('payment_account_id', 'payment_accounts.id');
-                }, 'total_out')
-                ->get()
-                ->map(function ($account) {
-                    $account->available_balance = $account->getAvailableBalance();
-                    return $account;
-                }),
+            'accounts' => $this->accounts(),
         ];
+    }
+
+    /** Rekening aktif dan Kas Kecil dengan saldonya sekarang. */
+    private function accounts(): \Illuminate\Support\Collection
+    {
+        return PaymentAccount::active()->orderBy('name')->get()
+            ->each(fn (PaymentAccount $account) => $account->available_balance = $account->getAvailableBalance());
     }
 
     // ============================================
@@ -221,44 +233,56 @@ class AnalyticsDashboard extends Page
 
     public function getRevenueData(): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
-        $now = Carbon::now();
+        $period = $this->period();
+        $now    = Carbon::now();
 
         // Pendapatan = uang diterima menurut tanggal bayar; belum dibayar = sisa tagihan
         // (sama dengan ringkasan di daftar invoice). Nilai invoice = yang ditagih.
         $invoices = $this->invoices();
+        $sales    = $invoices->where('type', 'sale');
+        $proforma = $invoices->where('type', 'estimate')
+            ->reject(fn (Invoice $invoice) => in_array(strtolower((string) $invoice->status), FinanceOverview::INVOICE_CANCELLED, true));
         $unpaid   = $this->unpaid($invoices);
         $overdue  = $unpaid->filter(fn (Invoice $invoice) => $invoice->due_date && Carbon::parse($invoice->due_date)->lt($now->copy()->startOfDay()));
         $left     = fn ($group) => (float) $group->sum(fn (Invoice $invoice) => FinanceOverview::invoiceUnpaid($invoice));
+        $billed   = app(FinanceOverview::class)->forPeriod($period);
 
         $stats = (object) [
             'total_revenue'         => $this->received(ReportPeriod::all()),
             'current_month_revenue' => $this->received(ReportPeriod::between($now->copy()->startOfMonth(), $now)),
+            'period_revenue'        => $this->received($period),
+            'billed'                => $billed->invoiceTotals()['total'],
             'pending_count'         => $unpaid->count(),
             'pending_total'         => $left($unpaid),
             'overdue_count'         => $overdue->count(),
             'overdue_total'         => $left($overdue),
         ];
 
-        // Recent invoices
-        $recentInvoices = Invoice::whereBetween('created_at', [$startDate, $endDate])
-            ->orderBy('created_at', 'desc')
+        // Pembayaran yang diterima pada periode, satu baris per transaksi (log bayar).
+        $payments = $period->apply(Transaction::with('paymentAccount'), 'transaction_date')
+            ->where('type', Transaction::TYPE_IN)
+            ->where('reference_type', Transaction::REFERENCE_INVOICE)
+            ->orderByDesc('transaction_date')
+            ->orderByDesc('id')
             ->limit(20)
             ->get();
+        $byId = $invoices->keyBy('id');
+        $payments->each(fn (Transaction $payment) => $payment->setRelation('invoice', $byId->get($payment->reference_id)));
 
-        // Status distribution
-        $distribution = (object) [];
+        // Semua invoice per status; proforma belum menjadi tagihan, jadi terpisah.
+        $distribution = (object) ['proforma' => $this->billed($proforma), 'proforma_count' => $proforma->count()];
 
         foreach (['paid', 'partial', 'pending', 'cancelled', 'draft'] as $status) {
-            $group = $invoices->where('status', $status);
+            $group = $sales->where('status', $status);
             $distribution->{$status} = $this->billed($group);
             $distribution->{"{$status}_count"} = $group->count();
         }
 
         return [
+            'period' => $period->label(),
             'stats' => $stats,
-            'recent' => $recentInvoices,
+            'payments' => $payments,
+            'recent' => $billed->invoiceRows()->take(20),
             'distribution' => $distribution,
         ];
     }
@@ -271,7 +295,8 @@ class AnalyticsDashboard extends Page
      */
     private function invoices(): \Illuminate\Support\Collection
     {
-        return Invoice::with('parentInvoice')->get();
+        // Model Invoice tidak memakai SoftDeletes, tapi kolomnya ada.
+        return Invoice::with('parentInvoice')->whereNull('deleted_at')->get();
     }
 
     /**
@@ -316,7 +341,7 @@ class AnalyticsDashboard extends Page
      */
     public function getSpendingReport(): array
     {
-        $period = ReportPeriod::between(Carbon::parse($this->dateFrom ?? now()->startOfMonth()), Carbon::parse($this->dateTo ?? now()));
+        $period = $this->period();
 
         // Per bulan: bulan-bulan periode itu (tahun ini = Jan–Des), minimal 6 dan maksimal 12;
         // bulan tanpa uang masuk maupun keluar tidak ditampilkan.
@@ -559,31 +584,48 @@ class AnalyticsDashboard extends Page
     // TRANSACTIONS DATA
     // ============================================
 
+    /** Mutasi rekening apa adanya menurut tanggal transaksi (bukan nota). */
     public function getTransactionsData(): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfDay();
-
-        $transactions = Transaction::with('paymentAccount')
-            ->whereBetween('transaction_date', [$startDate, $endDate])
-            ->orderBy('transaction_date', 'desc')
-            ->limit(50)
-            ->get();
-
-        $accounts = PaymentAccount::active()->with('transactions')->get();
+        $period = $this->period();
 
         // Pindah uang ke Kas Kecil tidak dihitung masuk/keluar.
-        $sum = fn (string $type) => (float) Transaction::external()->whereBetween('transaction_date', [$startDate, $endDate])->where('type', $type)->sum('amount');
-        $summary = [
-            'total_in' => $sum('in'),
-            'total_out' => $sum('out'),
-            'net' => $sum('in') - $sum('out'),
-        ];
+        $sum = fn (string $type) => (float) $period->apply(Transaction::query()->external(), 'transaction_date')->where('type', $type)->sum('amount');
+        $in  = $sum(Transaction::TYPE_IN);
+        $out = $sum(Transaction::TYPE_OUT);
+
+        $transactions = $period->apply(Transaction::with('paymentAccount'), 'transaction_date')
+            ->orderByDesc('transaction_date')
+            ->orderByDesc('id')
+            ->paginate(20, ['*'], 'transactions_page');
+
+        $moved      = \App\Services\KasKecil::transferSources()->pluck('reference_id')->flip();
+        $categories = Transaction::getCategories() + ['petty_cash' => 'Petty cash'];
+        $transactions->getCollection()->each(fn (Transaction $transaction) => $transaction->kind = match (true) {
+            isset($moved[$transaction->id])                                                                   => 'Pindah ke Kas Kecil',
+            $transaction->reference_type === Transaction::REFERENCE_TRANSFER                                  => 'Pindah dari rekening',
+            $transaction->reference_type === Transaction::REFERENCE_INVOICE                                   => 'Pembayaran invoice',
+            $transaction->reference_type === Transaction::REFERENCE_EXPENSE                                   => 'Expense',
+            $transaction->reference_type === Transaction::REFERENCE_ADVANCE                                   => 'Bayar advance',
+            $transaction->reference_type === 'advance_return'                                                 => 'Sisa advance kembali',
+            $transaction->reference_type === Transaction::REFERENCE_NOTA                                      => 'Nota advance',
+            default                                                                                           => $categories[$transaction->category] ?? 'Lainnya',
+        });
+
+        $moves = $period->apply(Transaction::query(), 'transaction_date')
+            ->selectRaw('payment_account_id, type, SUM(amount) AS total')
+            ->groupBy('payment_account_id', 'type')
+            ->get();
 
         return [
+            'period' => $period->label(),
             'transactions' => $transactions,
-            'accounts' => $accounts,
-            'summary' => $summary,
+            'accounts' => $this->accounts()->each(function (PaymentAccount $account) use ($moves) {
+                $own = $moves->where('payment_account_id', $account->id);
+                $account->period_in  = (float) $own->where('type', Transaction::TYPE_IN)->sum('total');
+                $account->period_out = (float) $own->where('type', Transaction::TYPE_OUT)->sum('total');
+            }),
+            'summary' => ['total_in' => $in, 'total_out' => $out, 'net' => $in - $out],
         ];
     }
 
@@ -591,47 +633,61 @@ class AnalyticsDashboard extends Page
     // PIPELINE DATA
     // ============================================
 
+    /**
+     * Deal per status dengan nilainya. Nilai deal = harga penuh invoice/proforma-nya
+     * (pelunasan menempel ke invoice DP-nya, tidak dihitung dua kali), atau quotation
+     * yang tidak ditolak bila belum ada invoice.
+     */
     public function getPipelineData(): array
     {
-        $deals = Deal::with('quotations')->get();
+        $period   = $this->period();
+        $invoices = $this->invoices()->reject(fn (Invoice $invoice) => in_array(strtolower((string) $invoice->status), FinanceOverview::INVOICE_CANCELLED, true));
+        $byDeal   = $invoices->filter(fn (Invoice $invoice) => $invoice->deal_id && ! $invoices->contains('id', $invoice->parent_invoice_id))->groupBy('deal_id');
 
-        // Pipeline stages
-        $stages = [
-            'Negosiasi' => ['count' => 0, 'value' => 0],
-            'Menunggu Pembayaran' => ['count' => 0, 'value' => 0],
-            'Dalam Tahap Project' => ['count' => 0, 'value' => 0],
-            'Selesai' => ['count' => 0, 'value' => 0],
-        ];
+        // Quotation dari menu Quotation belum tertaut ke deal: dicocokkan lewat perusahaan + PIC.
+        $client     = fn ($record) => mb_strtolower(trim($record->nama_perusahaan) . '|' . trim((string) $record->nama_pic));
+        $quotations = Quotation::where('status', '!=', 'Rejected')->get();
+        $linked     = $quotations->whereNotNull('deal_id')->groupBy('deal_id');
+        $unlinked   = $quotations->whereNull('deal_id')->groupBy($client);
 
-        foreach ($deals as $deal) {
-            $dealValue = $deal->quotations->where('status', 'Approved')->sum('grand_total');
-            if (isset($stages[$deal->status])) {
-                $stages[$deal->status]['count']++;
-                $stages[$deal->status]['value'] += $dealValue;
-            }
+        $stages = collect(\App\Enums\DealStatus::options())->map(fn () => ['count' => 0, 'value' => 0.0])->all();
+
+        foreach (Deal::get(['id', 'status', 'nama_perusahaan', 'nama_pic']) as $deal) {
+            $stage = isset($stages[$deal->status]) ? $deal->status : 'Lainnya';
+            $stages[$stage] ??= ['count' => 0, 'value' => 0.0];
+            $stages[$stage]['count']++;
+            $stages[$stage]['value'] += isset($byDeal[$deal->id])
+                ? (float) $byDeal[$deal->id]->sum('grand_total')
+                : (float) ($linked[$deal->id] ?? $unlinked[$client($deal)] ?? collect())->sum('grand_total');
         }
 
-        // Client data
-        $totalClients = Deal::distinct('nama_perusahaan')->count('nama_perusahaan');
-        $totalRevenue = Quotation::where('status', 'Approved')->sum('grand_total');
-        $avgClientValue = $totalClients > 0 ? $totalRevenue / $totalClients : 0;
+        $open      = array_intersect_key($stages, array_flip(['Negosiasi', 'Menunggu Pembayaran', 'Pending']));
+        $waiting   = $quotations->whereIn('status', ['Pending', 'Approved']);
+        $proformas = $invoices->where('type', 'estimate')->filter(fn (Invoice $invoice) => FinanceOverview::invoiceUnpaid($invoice) > 0);
 
-        // Quotations
-        $quotations = Quotation::with(['deal', 'user'])
-            ->whereBetween('created_at', [Carbon::now()->startOfMonth(), Carbon::now()->endOfMonth()])
-            ->orderBy('created_at', 'desc')
-            ->limit(15)
-            ->get();
+        // Uang yang diterima per klien pada periode, terbesar dulu.
+        $byId    = $invoices->keyBy('id');
+        $clients = $period->apply(Transaction::query(), 'transaction_date')
+            ->where('type', Transaction::TYPE_IN)
+            ->where('reference_type', Transaction::REFERENCE_INVOICE)
+            ->get(['reference_id', 'amount'])
+            ->groupBy(fn (Transaction $payment) => $byId->has($payment->reference_id) ? \App\Helpers\ClientLabel::invoice($byId[$payment->reference_id]) : 'Invoice sudah dihapus')
+            ->map(fn ($payments) => (float) $payments->sum('amount'))
+            ->sortDesc();
 
         return [
-            'stages' => $stages,
-            'total_pipeline' => $stages['Negosiasi']['value'] + $stages['Menunggu Pembayaran']['value'],
-            'clients' => $totalClients,
-            'revenue' => $totalRevenue,
-            'avg_client' => $avgClientValue,
-            'quotations' => $quotations,
-            'pending_quotations' => Quotation::where('status', 'Pending')->count(),
-            'approved_quotations' => Quotation::where('status', 'Approved')->count(),
+            'period'       => $period->label(),
+            'stages'       => $stages,
+            'open_count'   => array_sum(array_column($open, 'count')),
+            'open_value'   => array_sum(array_column($open, 'value')),
+            'waiting'      => ['count' => $waiting->count(), 'value' => (float) $waiting->sum('grand_total')],
+            'proforma'     => ['count' => $proformas->count(), 'value' => (float) $proformas->sum(fn (Invoice $invoice) => FinanceOverview::invoiceUnpaid($invoice))],
+            'new_deals'    => $period->apply(Deal::query(), 'created_at')->count(),
+            'clients'      => Deal::distinct()->count('nama_perusahaan'),
+            'paying'       => $clients->count(),
+            'avg_client'   => (float) $clients->avg(),
+            'top_clients'  => $clients->take(8),
+            'quotations'   => $period->apply(Quotation::query(), 'date')->orderByDesc('date')->orderByDesc('id')->limit(15)->get(),
         ];
     }
 
@@ -639,29 +695,27 @@ class AnalyticsDashboard extends Page
     // ASSETS DATA
     // ============================================
 
+    /** Semua aset yang masih dimiliki sekarang; periode hanya untuk "dibeli di periode ini". */
     public function getAssetsData(): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfMonth();
-
-        $allAssets = Asset::with('user')
-            ->whereBetween('tanggal_pembelian', [$startDate, $endDate])
-            ->orderBy('tanggal_pembelian', 'desc')
-            ->paginate(10, ['*'], 'assets_page');
-
-        $totalValue = Asset::whereBetween('tanggal_pembelian', [$startDate, $endDate])->sum('harga_barang');
-
-        $byCondition = [
-            'Baik' => Asset::whereBetween('tanggal_pembelian', [$startDate, $endDate])->where('kondisi', 'Baik')->count(),
-            'Rusak Ringan' => Asset::whereBetween('tanggal_pembelian', [$startDate, $endDate])->where('kondisi', 'Rusak Ringan')->count(),
-            'Rusak Berat' => Asset::whereBetween('tanggal_pembelian', [$startDate, $endDate])->where('kondisi', 'Rusak Berat')->count(),
-        ];
+        $period       = $this->period();
+        $depreciation = app(\App\Services\AssetDepreciation::class);
+        $owned        = Asset::with('user')->orderByDesc('tanggal_pembelian')->orderByDesc('id')->get()
+            ->each(fn (Asset $asset) => $asset->setAttribute('state', $depreciation->at($asset)))
+            ->reject(fn (Asset $asset) => $asset->tanggal_dilepas && $asset->tanggal_dilepas->lte(now()))
+            ->values();
+        $bought       = $owned->filter(fn (Asset $asset) => $period->contains($asset->tanggal_pembelian));
 
         return [
-            'all' => $allAssets,
-            'total' => Asset::whereBetween('tanggal_pembelian', [$startDate, $endDate])->count(),
-            'total_value' => $totalValue,
-            'by_condition' => $byCondition,
+            'period'       => $period->label(),
+            'all'          => $this->pageOf($owned, 'assets_page'),
+            'total'        => $owned->count(),
+            'total_value'  => (float) $owned->sum('harga_barang'),
+            'book'         => (float) $owned->sum(fn (Asset $asset) => $asset->state['book']),
+            'without_group' => $owned->filter(fn (Asset $asset) => $asset->state['status'] === 'tanpa_kelompok')->count(),
+            'bought'       => ['count' => $bought->count(), 'value' => (float) $bought->sum('harga_barang')],
+            'by_condition' => $owned->groupBy(fn (Asset $asset) => $asset->kondisi ?: 'Tanpa keterangan')
+                ->map(fn ($group) => ['count' => $group->count(), 'value' => (float) $group->sum('harga_barang')]),
         ];
     }
 
@@ -669,46 +723,53 @@ class AnalyticsDashboard extends Page
     // PROJECTS DATA
     // ============================================
 
+    /**
+     * Project yang berjalan pada periode: sudah mulai, dan belum selesai sebelum
+     * periode itu (yang terlambat tetap ikut). Statusnya status deal, sama dengan
+     * daftar Project; uang masuk dan biayanya dari ProjectProfit (semua waktu).
+     */
     public function getProjectsData(): array
     {
-        $startDate = $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : Carbon::now()->startOfMonth();
-        $endDate = $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : Carbon::now()->endOfMonth();
+        $period = $this->period();
+        $today  = now()->toDateString();
+        $money  = \App\Services\ProjectProfit::visibleTo(auth()->user()) ? app(\App\Services\ProjectProfit::class)->summaries() : null;
 
-        $allProjects = Project::with(['Deal', 'tasks'])
-            ->whereBetween('timeline_mulai', [$startDate, $endDate])
-            ->orderBy('timeline_mulai', 'desc')
-            ->paginate(10, ['*'], 'projects_page');
+        $rows = Project::with('deal')->get()
+            ->map(function (Project $project) use ($money, $today) {
+                $done = in_array(strtolower((string) $project->status), ['completed', 'selesai', 'done'], true) || $project->deal?->status === 'Selesai';
+                $end  = $project->timeline_selesai ? Carbon::parse($project->timeline_selesai)->toDateString() : null;
 
-        $byStatus = [
-            'Not Started' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->where('status', 'Not Started')->count(),
-            'On Progress' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->where('status', 'On Progress')->count(),
-            'Completed' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->where('status', 'Completed')->count(),
-            'Cancelled' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->where('status', 'Cancelled')->count(),
-        ];
+                return [
+                    'project' => $project,
+                    'start'   => Carbon::parse($project->timeline_mulai ?? $project->created_at)->toDateString(),
+                    'end'     => $end,
+                    'done'    => $done,
+                    'late'    => ! $done && $end !== null && $end < $today,
+                    'status'  => $done ? 'Selesai' : ($project->deal?->status ?: ($project->status ?: 'Tanpa status')),
+                    'money'   => $money[$project->id] ?? null,
+                ];
+            })
+            ->filter(fn (array $row) => $row['start'] <= $period->to->toDateString()
+                && (! $row['done'] || ($row['end'] ?? $row['start']) >= $period->from->toDateString()))
+            ->sortByDesc('start')
+            ->values();
 
         return [
-            'all' => $allProjects,
-            'total' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->count(),
-            'active' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->where('status', 'On Progress')->count(),
-            'completed' => Project::whereBetween('timeline_mulai', [$startDate, $endDate])->where('status', 'Completed')->count(),
-            'by_status' => $byStatus,
+            'period'    => $period->label(),
+            'all'       => $this->pageOf($rows, 'projects_page'),
+            'total'     => $rows->count(),
+            'active'    => $rows->filter(fn (array $row) => ! $row['done'] && ! in_array($row['status'], ['Hold', 'Kalah'], true))->count(),
+            'completed' => $rows->where('done', true)->count(),
+            'late'      => $rows->where('late', true)->count(),
+            'by_status' => $rows->countBy('status')->sortDesc(),
+            'money'     => $money !== null,
         ];
     }
 
-    // ============================================
-    // TABS
-    // ============================================
-
-    public function getTabs(): array
+    private function pageOf(\Illuminate\Support\Collection $rows, string $name): \Illuminate\Pagination\LengthAwarePaginator
     {
-        return [
-            'overview' => ['label' => 'Overview', 'icon' => 'chart-pie'],
-            'revenue' => ['label' => 'Revenue', 'icon' => 'currency-dollar'],
-            'expenses' => ['label' => 'Advance & Expense', 'icon' => 'credit-card'],
-            'transactions' => ['label' => 'Transactions', 'icon' => 'arrows-right-left'],
-            'pipeline' => ['label' => 'Pipeline', 'icon' => 'funnel'],
-            'assets' => ['label' => 'Assets', 'icon' => 'cube'],
-            'projects' => ['label' => 'Projects', 'icon' => 'folder'],
-        ];
+        $page = min(max((int) $this->getPage($name), 1), max((int) ceil($rows->count() / 10), 1));
+
+        return new \Illuminate\Pagination\LengthAwarePaginator($rows->forPage($page, 10)->values(), $rows->count(), 10, $page, ['pageName' => $name]);
     }
 }

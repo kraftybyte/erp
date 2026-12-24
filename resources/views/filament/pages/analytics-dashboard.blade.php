@@ -1254,823 +1254,163 @@ $rgba = function ($hex, $opacity) {
         </div>
 
 
-        {{-- =====================================================
-            OVERVIEW
-        ====================================================== --}}
+        {{-- Tiap tab: angka mengikuti periode di atas, kecuali yang ditulis "sekarang" atau "semua". --}}
+        @php $rp = fn ($value) => \App\Helpers\Money::signed($value); @endphp
 
+        {{-- RINGKASAN --}}
         @if($activeTab === 'overview')
-
             @php
                 $data = $this->getOverviewData();
+                $net  = $data['money']['in'] - $data['money']['out'];
             @endphp
 
-
-            {{-- KPI --}}
-
-            <div class="top-stats-grid">
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-banknotes class="stat-icon" />
-                            Pendapatan diterima (semua)
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-                            Rp {{ number_format($data['revenue']['all_time'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-credit-card class="stat-icon" />
-                            Expense (semua)
-                        </span>
-
-                        <span class="stat-mini-value text-danger">
-                            Rp {{ number_format($data['expenses']['all_time'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-credit-card class="stat-icon" />
-                            Advance (semua)
-                        </span>
-
-                        <span class="stat-mini-value text-warning">
-                            Rp {{ number_format($data['advances']['all_time'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-scale class="stat-icon" />
-                            Saldo rekening
-                        </span>
-
-                        <span class="stat-mini-value text-primary">
-                            Rp {{ number_format($data['balance']['total'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-
-            {{-- OVERVIEW CONTENT --}}
+            @include('filament.pages.partials.analytics-cards', ['cards' => [
+                ['icon' => 'arrow-down-left', 'label' => 'Uang masuk', 'value' => $rp($data['money']['in']), 'tone' => 'success', 'note' => $data['period']],
+                ['icon' => 'arrow-up-right', 'label' => 'Uang keluar', 'value' => $rp($data['money']['out']), 'tone' => 'danger', 'note' => 'Dari nota, ' . $data['period']],
+                ['icon' => 'scale', 'label' => 'Selisih', 'value' => $rp($net), 'tone' => $net < 0 ? 'danger' : 'success', 'note' => 'Masuk − keluar'],
+                ['icon' => 'building-library', 'label' => 'Saldo rekening', 'value' => $rp($data['accounts']->sum('available_balance')), 'tone' => 'info', 'note' => 'Sekarang'],
+            ]])
 
             <div class="overview-grid">
-
-                {{-- LEFT --}}
-
                 <div class="overview-col">
-
-                    {{-- CASH FLOW --}}
-
-                    <div class="card">
-
-                        <div class="card-body">
-
-                            <h3 class="card-body-title">
-                                <x-heroicon-o-arrow-trending-up class="section-icon" />
-                                Bulan ini
-                            </h3>
-
-                            <div class="mini-stats">
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Uang masuk
-                                    </span>
-
-                                    <span class="mini-stat-value text-success">
-                                        Rp {{ number_format($data['balance']['monthly_in'], 0, ',', '.') }}
-                                    </span>
-
-                                </div>
-
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Uang keluar
-                                    </span>
-
-                                    <span class="mini-stat-value text-danger">
-                                        Rp {{ number_format($data['balance']['monthly_out'], 0, ',', '.') }}
-                                    </span>
-
-                                </div>
-
-
-                                <div
-                                    class="mini-stat"
-                                    style="background:var(--an-surface);padding:.625rem;border-radius:6px;margin-top:.25rem;"
-                                >
-
-                                    <span
-                                        class="mini-stat-label"
-                                        style="font-weight:600;"
-                                    >
-                                        Selisih
-                                    </span>
-
-                                    <span
-                                        class="mini-stat-value {{ ($data['balance']['monthly_in'] - $data['balance']['monthly_out']) >= 0 ? 'text-success' : 'text-danger' }}"
-                                    >
-                                        {{ \App\Helpers\Money::signed($data['balance']['monthly_in'] - $data['balance']['monthly_out']) }}
-                                    </span>
-
-                                </div>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
-
-                    {{-- PENDING --}}
-
-                    <div class="card">
-
-                        <div class="card-body">
-
-                            <h3 class="card-body-title">
-                                <x-heroicon-o-clock class="section-icon" />
-                                Menunggu persetujuan
-                            </h3>
-
-                            <div class="mini-stats">
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Expense
-                                    </span>
-
-                                    <span class="mini-stat-value">
-
-                                        {{ $data['expenses']['pending_count'] }}
-
-                                        <small style="color:var(--an-muted);">
-                                            (Rp {{ number_format($data['expenses']['pending'], 0, ',', '.') }})
-                                        </small>
-
-                                    </span>
-
-                                </div>
-
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Advance
-                                    </span>
-
-                                    <span class="mini-stat-value">
-
-                                        {{ $data['advances']['pending_count'] }}
-
-                                        <small style="color:var(--an-muted);">
-                                            (Rp {{ number_format($data['advances']['pending'], 0, ',', '.') }})
-                                        </small>
-
-                                    </span>
-
-                                </div>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
-
-                    {{-- LEADS --}}
-
-                    <div class="card">
-
-                        <div class="card-body">
-
-                            <h3 class="card-body-title">
-                                <x-heroicon-o-users class="section-icon" />
-                                Leads & Deals
-                            </h3>
-
-                            <div class="mini-stats">
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Leads
-                                    </span>
-
-                                    <span class="mini-stat-value">
-                                        {{ $data['leads']['total'] }}
-                                    </span>
-
-                                </div>
-
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Jadi deal
-                                    </span>
-
-                                    <span class="mini-stat-value text-success">
-
-                                        {{ $data['leads']['converted'] }}
-
-                                        <small style="color:var(--an-muted);">
-                                            ({{ $data['leads']['conversion_rate'] }}%)
-                                        </small>
-
-                                    </span>
-
-                                </div>
-
-
-                                <div class="mini-stat">
-
-                                    <span class="mini-stat-label">
-                                        Deal berjalan
-                                    </span>
-
-                                    <span class="mini-stat-value">
-                                        {{ $data['deals']['active'] }}
-                                    </span>
-
-                                </div>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
+                    @include('filament.pages.partials.analytics-list', ['title' => 'Rincian ' . $data['period'], 'icon' => 'arrow-trending-up', 'rows' => [
+                        ['label' => 'Pembayaran klien', 'value' => $rp($data['revenue']['period']), 'tone' => 'success'],
+                        ['label' => 'Uang masuk lainnya', 'value' => $rp($data['money']['in_other'])],
+                        ['label' => 'Nota expense', 'value' => $rp($data['money']['expense']), 'tone' => 'danger'],
+                        ['label' => 'Nota advance', 'value' => $rp($data['money']['advance']), 'tone' => 'danger'],
+                    ]])
+
+                    @include('filament.pages.partials.analytics-list', ['title' => 'Perlu ditindak sekarang', 'icon' => 'clock', 'rows' => [
+                        ['label' => 'Expense menunggu persetujuan', 'value' => $data['expenses']['pending_count'], 'small' => $rp($data['expenses']['pending'])],
+                        ['label' => 'Advance menunggu persetujuan', 'value' => $data['advances']['pending_count'], 'small' => $rp($data['advances']['pending'])],
+                        ['label' => 'Nota di atas plafon', 'value' => $data['advances']['overrun_count'], 'small' => $rp($data['advances']['overrun'])],
+                        ['label' => 'Pembayaran tanpa bukti', 'value' => $data['unproven']['count'], 'small' => $rp($data['unproven']['amount'])],
+                        ['label' => 'Invoice belum dibayar', 'value' => $data['revenue']['pending_count'], 'small' => $rp($data['revenue']['pending'])],
+                    ]])
+
+                    @include('filament.pages.partials.analytics-list', ['title' => 'Sepanjang waktu', 'icon' => 'calendar', 'rows' => [
+                        ['label' => 'Pendapatan diterima (semua)', 'value' => $rp($data['revenue']['all_time']), 'tone' => 'success'],
+                        ['label' => 'Nota expense (semua)', 'value' => $rp($data['expenses']['all_time'])],
+                        ['label' => 'Nota advance (semua)', 'value' => $rp($data['advances']['all_time'])],
+                    ]])
+
+                    @include('filament.pages.partials.analytics-list', ['title' => 'Leads & Deals', 'icon' => 'users', 'rows' => [
+                        ['label' => 'Leads baru, ' . $data['period'], 'value' => $data['leads']['period']],
+                        ['label' => 'Deal baru, ' . $data['period'], 'value' => $data['deals']['period']],
+                        ['label' => 'Deal berjalan sekarang', 'value' => $data['deals']['active']],
+                        ['label' => 'Leads jadi deal (semua)', 'value' => "{$data['leads']['converted']} dari {$data['leads']['total']}", 'small' => $data['leads']['conversion_rate'] . '%'],
+                    ]])
                 </div>
 
-
-                {{-- RIGHT --}}
-
                 <div class="overview-col">
-
-                    {{-- ACCOUNTS --}}
-
                     <div class="card">
-
                         <div class="card-body">
-
-                            <h3 class="card-body-title">
-                                <x-heroicon-o-building-library class="section-icon" />
-                                Rekening
-                            </h3>
-
-                            <div class="account-list">
-
-                                @forelse($data['accounts'] as $account)
-
-                                    <div class="account-row">
-
-                                        <div>
-
-                                            <div style="font-weight:600;color:var(--an-strong);">
-                                                {{ $account->name }}
-                                            </div>
-
-                                            @if($account->bank_name)
-
-                                                <small style="color:var(--an-soft);">
-                                                    {{ $account->bank_name }}
-                                                    -
-                                                    {{ $account->account_number }}
-                                                </small>
-
-                                            @endif
-
-                                        </div>
-
-                                        <div class="text-right">
-
-                                            <div class="account-balance">
-                                                Rp {{ number_format($account->available_balance, 0, ',', '.') }}
-                                            </div>
-
-                                        </div>
-
-                                    </div>
-
-                                @empty
-
-                                    <div class="empty-state">
-                                        <div class="empty-state-text">
-                                            Belum ada rekening aktif
-                                        </div>
-                                    </div>
-
-                                @endforelse
-
-                            </div>
-
+                            <h3 class="card-body-title"><x-heroicon-o-building-library class="section-icon" /> Rekening, saldo sekarang</h3>
+                            @include('filament.pages.partials.analytics-accounts', ['accounts' => $data['accounts']])
                         </div>
-
                     </div>
 
-
-                    {{-- RECENT ADVANCES --}}
-
                     <div class="card">
-
                         <div class="card-header">
-
-                            <h3>
-                                <x-heroicon-o-credit-card class="stat-icon" />
-                                Advance terbaru
-                            </h3>
-
-                            <span class="badge-count">
-                                {{ $data['advances']['recent']->count() }}
-                            </span>
-
+                            <h3><x-heroicon-o-credit-card class="stat-icon" /> Advance diajukan, {{ $data['period'] }}</h3>
+                            <span class="badge-count">{{ $data['advances']['recent']->count() }}</span>
                         </div>
-
-                        <div class="card-body" style="padding:0;">
-
-                            <div class="table-wrapper">
-
-                                <table class="data-table">
-
-                                    <thead>
-
+                        <div class="table-wrapper">
+                            <table class="data-table" style="min-width:0;">
+                                <thead><tr><th>Tanggal</th><th>Nama</th><th style="text-align:right;">Nominal</th><th>Status</th></tr></thead>
+                                <tbody>
+                                    @forelse($data['advances']['recent'] as $advance)
                                         <tr>
-
-                                            <th>Tanggal</th>
-                                            <th>Nama</th>
-                                            <th>Nominal</th>
-                                            <th>Status</th>
-
+                                            <td>{{ $advance->submission_date?->format('d/m/Y') ?? '-' }}</td>
+                                            <td>{{ $advance->user?->name ?? '-' }}</td>
+                                            <td style="text-align:right;">{{ $rp($advance->amount) }}</td>
+                                            <td><span class="badge {{ match (true) { $advance->status === 'Selesai' => 'badge-success', $advance->status === 'Ditolak' => 'badge-danger', $advance->status === 'Pending' => 'badge-warning', default => 'badge-info' } }}">{{ $advance->status }}</span></td>
                                         </tr>
-
-                                    </thead>
-
-                                    <tbody>
-
-                                        @forelse($data['advances']['recent'] as $advance)
-
-                                            <tr>
-
-                                                <td>
-                                                    {{ $advance->submission_date?->format('d/m/Y') ?? '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ $advance->user?->name ?? '-' }}
-                                                </td>
-
-                                                <td>
-                                                    Rp {{ number_format($advance->amount, 0, ',', '.') }}
-                                                </td>
-
-                                                <td>
-
-                                                    @switch($advance->status)
-
-                                                        @case('Pending')
-                                                            <span class="badge badge-warning">
-                                                                Pending
-                                                            </span>
-                                                            @break
-
-                                                        @case('Disetujui')
-                                                            <span class="badge badge-info">
-                                                                Disetujui
-                                                            </span>
-                                                            @break
-
-                                                        @case('Selesai')
-                                                            <span class="badge badge-success">
-                                                                Selesai
-                                                            </span>
-                                                            @break
-
-                                                        @default
-                                                            <span class="badge badge-gray">
-                                                                {{ $advance->status }}
-                                                            </span>
-
-                                                    @endswitch
-
-                                                </td>
-
-                                            </tr>
-
-                                        @empty
-
-                                            <tr>
-
-                                                <td colspan="4">
-
-                                                    <div class="empty-state">
-
-                                                        <div class="empty-state-text">
-                                                            Belum ada advance di periode ini
-                                                        </div>
-
-                                                    </div>
-
-                                                </td>
-
-                                            </tr>
-
-                                        @endforelse
-
-                                    </tbody>
-
-                                </table>
-
-                            </div>
-
+                                    @empty
+                                        <tr><td colspan="4"><div class="empty-state"><div class="empty-state-text">Tidak ada advance diajukan di periode ini</div></div></td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
                         </div>
-
                     </div>
-
                 </div>
-
             </div>
-
         @endif
 
-
-        {{-- =====================================================
-            REVENUE
-        ====================================================== --}}
-
+        {{-- PENDAPATAN --}}
         @if($activeTab === 'revenue')
-
             @php
-                $data = $this->getRevenueData();
+                $data  = $this->getRevenueData();
+                $stats = $data['stats'];
+                $label = ['paid' => 'Paid', 'partial' => 'Partial', 'pending' => 'Pending', 'draft' => 'Draft', 'cancelled' => 'Cancelled'];
+                $badge = ['paid' => 'badge-success', 'partial' => 'badge-info', 'pending' => 'badge-warning', 'cancelled' => 'badge-danger'];
             @endphp
 
-
-            <div class="top-stats-grid">
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-banknotes class="stat-icon" />
-                            Pendapatan diterima (semua)
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-                            Rp {{ number_format($data['stats']->total_revenue ?? 0, 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-calendar class="stat-icon" />
-                            Diterima bulan ini
-                        </span>
-
-                        <span class="stat-mini-value">
-                            Rp {{ number_format($data['stats']->current_month_revenue ?? 0, 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-clock class="stat-icon" />
-                            Belum dibayar
-                        </span>
-
-                        <span class="stat-mini-value text-warning">
-
-                            {{ $data['stats']->pending_count ?? 0 }}
-
-                            <small style="color:var(--an-muted);">
-                                (Rp {{ number_format($data['stats']->pending_total ?? 0, 0, ',', '.') }})
-                            </small>
-
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-exclamation-triangle class="stat-icon" />
-                            Lewat jatuh tempo
-                        </span>
-
-                        <span class="stat-mini-value text-danger">
-
-                            {{ $data['stats']->overdue_count ?? 0 }}
-
-                            <small style="color:var(--an-muted);">
-                                (Rp {{ number_format($data['stats']->overdue_total ?? 0, 0, ',', '.') }})
-                            </small>
-
-                        </span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-
-            <div class="grid-2">
-
-                <div class="card">
-
-                    <div class="card-body">
-
-                        <h3 class="card-body-title">
-                            <x-heroicon-o-chart-pie class="section-icon" />
-                            Status Distribution
-                        </h3>
-
-                        <div class="mini-stats">
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-check-circle class="stat-icon" />
-                                    Paid
-                                </span>
-
-                                <span class="mini-stat-value text-success">
-
-                                    {{ $data['distribution']->paid_count }}
-
-                                    <small style="color:var(--an-muted);">
-                                        (Rp {{ number_format($data['distribution']->paid, 0, ',', '.') }})
-                                    </small>
-
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-banknotes class="stat-icon" />
-                                    Partial
-                                </span>
-                                <span class="mini-stat-value text-warning">
-                                    {{ $data['distribution']->partial_count }}
-                                    <small style="color:var(--an-muted);">
-                                        (Rp {{ number_format($data['distribution']->partial, 0, ',', '.') }})
-                                    </small>
-                                </span>
-                            </div>
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-clock class="stat-icon" />
-                                    Pending
-                                </span>
-
-                                <span class="mini-stat-value text-warning">
-
-                                    {{ $data['distribution']->pending_count }}
-
-                                    <small style="color:var(--an-muted);">
-                                        (Rp {{ number_format($data['distribution']->pending, 0, ',', '.') }})
-                                    </small>
-
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-x-circle class="stat-icon" />
-                                    Cancelled
-                                </span>
-
-                                <span class="mini-stat-value text-danger">
-
-                                    {{ $data['distribution']->cancelled_count }}
-
-                                    <small style="color:var(--an-muted);">
-                                        (Rp {{ number_format($data['distribution']->cancelled, 0, ',', '.') }})
-                                    </small>
-
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-pencil-square class="stat-icon" />
-                                    Draft
-                                </span>
-
-                                <span class="mini-stat-value">
-
-                                    {{ $data['distribution']->draft_count }}
-
-                                    <small style="color:var(--an-muted);">
-                                        (Rp {{ number_format($data['distribution']->draft, 0, ',', '.') }})
-                                    </small>
-
-                                </span>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card">
-
-                    <div class="card-header">
-
-                        <h3>
-                            <x-heroicon-o-document-text class="stat-icon" />
-                            Recent Invoices
-                        </h3>
-
-                    </div>
-
-                    <div class="card-body" style="padding:0;">
-
+            @include('filament.pages.partials.analytics-cards', ['cards' => [
+                ['icon' => 'banknotes', 'label' => 'Diterima', 'value' => $rp($stats->period_revenue), 'tone' => 'success', 'note' => 'Menurut tanggal bayar, ' . $data['period']],
+                ['icon' => 'document-text', 'label' => 'Ditagih', 'value' => $rp($stats->billed['amount']), 'note' => $stats->billed['count'] . ' invoice bertanggal ' . $data['period']],
+                ['icon' => 'clock', 'label' => 'Belum dibayar', 'value' => $rp($stats->pending_total), 'tone' => 'warning', 'note' => $stats->pending_count . ' invoice, sekarang'],
+                ['icon' => 'exclamation-triangle', 'label' => 'Lewat jatuh tempo', 'value' => $rp($stats->overdue_total), 'tone' => 'danger', 'note' => $stats->overdue_count . ' invoice, sekarang'],
+            ]])
+
+            <div class="card-gap mb-section">
+                <div class="overview-col">
+                    <div class="card">
+                        <div class="card-header"><h3><x-heroicon-o-banknotes class="stat-icon" /> Pembayaran diterima, {{ $data['period'] }}</h3></div>
                         <div class="table-wrapper">
-
                             <table class="data-table">
-
-                                <thead>
-
-                                    <tr>
-
-                                        <th>Invoice #</th>
-                                        <th>Customer</th>
-                                        <th style="text-align:right;">Total</th>
-                                        <th>Status</th>
-                                        <th>Due</th>
-
-                                    </tr>
-
-                                </thead>
-
+                                <thead><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Rekening</th><th style="text-align:right;">Nominal</th></tr></thead>
                                 <tbody>
-
-                                    @forelse($data['recent'] as $invoice)
-
+                                    @forelse($data['payments'] as $payment)
                                         <tr>
-
-                                            <td>
-                                                <strong>{{ $invoice->uuid }}</strong>
-                                            </td>
-
-                                            <td>
-                                                {{ Str::limit($invoice->nama_perusahaan, 20) }}
-                                            </td>
-
-                                            <td style="text-align:right;">
-                                                Rp {{ number_format($invoice->amountDue(), 0, ',', '.') }}
-                                            </td>
-
-                                            <td>
-
-                                                @switch($invoice->status)
-
-                                                    @case('paid')
-                                                        <span class="badge badge-success">
-                                                            Paid
-                                                        </span>
-                                                        @break
-
-                                                    @case('partial')
-                                                        <span class="badge badge-warning">
-                                                            Partial
-                                                        </span>
-                                                        @break
-                                                    @case('pending')
-                                                        <span class="badge badge-warning">
-                                                            Pending
-                                                        </span>
-                                                        @break
-
-                                                    @case('cancelled')
-                                                        <span class="badge badge-danger">
-                                                            Cancelled
-                                                        </span>
-                                                        @break
-
-                                                    @default
-                                                        <span class="badge badge-gray">
-                                                            Draft
-                                                        </span>
-
-                                                @endswitch
-
-                                            </td>
-
-                                            <td>
-                                                {{ $invoice->due_date?->format('d/m') ?? '-' }}
-                                            </td>
-
+                                            <td>{{ $payment->transaction_date?->format('d/m/Y') ?? '-' }}</td>
+                                            <td>{{ $payment->invoice ? Str::limit(\App\Helpers\ClientLabel::invoice($payment->invoice), 30) : '-' }}</td>
+                                            <td>{{ $payment->invoice?->uuid ?? '-' }}</td>
+                                            <td>{{ $payment->paymentAccount?->name ?? '-' }}</td>
+                                            <td style="text-align:right;" class="text-success">{{ $rp($payment->amount) }}</td>
                                         </tr>
-
                                     @empty
-
-                                        <tr>
-
-                                            <td colspan="5">
-
-                                                <div class="empty-state">
-
-                                                    <div class="empty-state-text">
-                                                        No invoices found
-                                                    </div>
-
-                                                </div>
-
-                                            </td>
-
-                                        </tr>
-
+                                        <tr><td colspan="5"><div class="empty-state"><div class="empty-state-text">Belum ada pembayaran di periode ini</div></div></td></tr>
                                     @endforelse
-
                                 </tbody>
-
                             </table>
-
                         </div>
-
                     </div>
-
                 </div>
 
+                <div class="overview-col">
+                    <div class="card">
+                        <div class="card-header"><h3><x-heroicon-o-document-text class="stat-icon" /> Invoice bertanggal {{ $data['period'] }}</h3></div>
+                        <div class="table-wrapper">
+                            <table class="data-table">
+                                <thead><tr><th>Invoice</th><th>Klien</th><th style="text-align:right;">Ditagih</th><th>Status</th><th>Jatuh tempo</th></tr></thead>
+                                <tbody>
+                                    @forelse($data['recent'] as $invoice)
+                                        <tr>
+                                            <td><strong>{{ $invoice->uuid }}</strong></td>
+                                            <td>{{ Str::limit(\App\Helpers\ClientLabel::invoice($invoice), 30) }}</td>
+                                            <td style="text-align:right;">{{ $rp($invoice->amountDue()) }}</td>
+                                            <td><span class="badge {{ $badge[$invoice->status] ?? 'badge-gray' }}">{{ $label[$invoice->status] ?? 'Draft' }}</span></td>
+                                            <td>{{ $invoice->due_date?->format('d/m/Y') ?? '-' }}</td>
+                                        </tr>
+                                    @empty
+                                        <tr><td colspan="5"><div class="empty-state"><div class="empty-state-text">Tidak ada invoice bertanggal di periode ini</div></div></td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
             </div>
 
+            @include('filament.pages.partials.analytics-list', ['title' => 'Semua invoice menurut status', 'icon' => 'chart-pie', 'rows' => [
+                ...collect($label)->map(fn ($text, $status) => ['label' => $text, 'value' => $data['distribution']->{"{$status}_count"}, 'small' => $rp($data['distribution']->{$status})])->values()->all(),
+                ['label' => 'Proforma (belum jadi tagihan)', 'value' => $data['distribution']->proforma_count, 'small' => $rp($data['distribution']->proforma)],
+                ['label' => 'Pendapatan diterima (semua)', 'value' => $rp($stats->total_revenue), 'tone' => 'success'],
+            ]])
         @endif
 
-
-        {{-- =====================================================
-            EXPENSES
-        ====================================================== --}}
-
+        {{-- ADVANCE & EXPENSE --}}
         @if($activeTab === 'expenses')
             @php $advanceReport = $this->getAdvanceReport(); @endphp
             @include('filament.pages.partials.spending-report', [
@@ -2080,1150 +1420,197 @@ $rgba = function ($hex, $opacity) {
             ])
         @endif
 
-
-        {{-- =====================================================
-            TRANSACTIONS
-        ====================================================== --}}
-
+        {{-- TRANSAKSI --}}
         @if($activeTab === 'transactions')
+            @php $data = $this->getTransactionsData(); @endphp
 
-            @php
-                $data = $this->getTransactionsData();
-            @endphp
+            @include('filament.pages.partials.analytics-cards', ['cards' => [
+                ['icon' => 'arrow-down-left', 'label' => 'Masuk rekening', 'value' => $rp($data['summary']['total_in']), 'tone' => 'success', 'note' => $data['period']],
+                ['icon' => 'arrow-up-right', 'label' => 'Keluar rekening', 'value' => $rp($data['summary']['total_out']), 'tone' => 'danger', 'note' => $data['period']],
+                ['icon' => 'scale', 'label' => 'Selisih', 'value' => $rp($data['summary']['net']), 'tone' => $data['summary']['net'] < 0 ? 'danger' : 'success', 'note' => 'Masuk − keluar'],
+            ]])
 
+            <p class="text-sm" style="color:var(--an-muted);margin:-.5rem 0 1rem;">
+                Menurut tanggal transaksi di rekening, bukan tanggal nota, jadi bisa berbeda dengan Ringkasan. Pindah uang ke Kas Kecil tidak dihitung.
+            </p>
 
-            <div class="top-stats-grid three-stats">
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-arrow-up class="stat-icon" />
-                            Total Inflow
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-                            Rp {{ number_format($data['summary']['total_in'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-arrow-down class="stat-icon" />
-                            Total Outflow
-                        </span>
-
-                        <span class="stat-mini-value text-danger">
-                            Rp {{ number_format($data['summary']['total_out'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-scale class="stat-icon" />
-                            Net
-                        </span>
-
-                        <span class="stat-mini-value {{ $data['summary']['net'] >= 0 ? 'text-success' : 'text-danger' }}">
-                            Rp {{ number_format($data['summary']['net'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-
-            <div class="grid-2">
-
-                {{-- ACCOUNTS --}}
-
-                <div class="card">
-
-                    <div class="card-body">
-
-                        <h3 class="card-body-title">
-                            <x-heroicon-o-building-library class="section-icon" />
-                            Payment Accounts
-                        </h3>
-
-                        <div class="account-list">
-
-                            @forelse($data['accounts'] as $account)
-
-                                <div class="account-row">
-
-                                    <div>
-
-                                        <div style="font-weight:600;color:var(--an-strong);">
-                                            {{ $account->name }}
-                                        </div>
-
-                                        @if($account->bank_name)
-
-                                            <small style="color:var(--an-soft);">
-                                                {{ $account->bank_name }}
-                                                -
-                                                {{ $account->account_number }}
-                                            </small>
-
-                                        @endif
-
-                                    </div>
-
-                                    <div class="text-right">
-
-                                        <div class="account-balance">
-                                            Rp {{ number_format($account->getAvailableBalance(), 0, ',', '.') }}
-                                        </div>
-
-                                    </div>
-
-                                </div>
-
-                            @empty
-
-                                <div class="empty-state">
-
-                                    <div class="empty-state-text">
-                                        No active accounts
-                                    </div>
-
-                                </div>
-
-                            @endforelse
-
+            <div class="card-gap mb-section">
+                <div class="overview-col">
+                    <div class="card">
+                        <div class="card-body">
+                            <h3 class="card-body-title"><x-heroicon-o-building-library class="section-icon" /> Per rekening</h3>
+                            @include('filament.pages.partials.analytics-accounts', ['accounts' => $data['accounts'], 'moves' => true])
                         </div>
-
                     </div>
-
                 </div>
 
-
-                {{-- TRANSACTIONS --}}
-
-                <div class="card">
-
-                    <div class="card-header">
-
-                        <h3>
-                            <x-heroicon-o-document-text class="stat-icon" />
-                            Recent Transactions
-                        </h3>
-
-                    </div>
-
-                    <div class="card-body" style="padding:0;">
-
+                <div class="overview-col">
+                    <div class="card">
+                        <div class="card-header">
+                            <h3><x-heroicon-o-document-text class="stat-icon" /> Transaksi, {{ $data['period'] }}</h3>
+                            <span class="badge-count">{{ $data['transactions']->total() }}</span>
+                        </div>
                         <div class="table-wrapper">
-
                             <table class="data-table">
-
-                                <thead>
-
-                                    <tr>
-
-                                        <th>Date</th>
-                                        <th>Account</th>
-                                        <th style="text-align:right;">Amount</th>
-
-                                    </tr>
-
-                                </thead>
-
+                                <thead><tr><th>Tanggal</th><th>Rekening</th><th>Jenis</th><th>Keterangan</th><th style="text-align:right;">Nominal</th></tr></thead>
                                 <tbody>
-
                                     @forelse($data['transactions'] as $transaction)
-
                                         <tr>
-
-                                            <td>
-                                                {{ $transaction->transaction_date?->format('d/m') ?? '-' }}
-                                            </td>
-
-                                            <td>
-                                                {{ $transaction->paymentAccount?->name ?? '-' }}
-                                            </td>
-
-                                            <td
-                                                style="text-align:right;"
-                                                class="{{ $transaction->type === 'in' ? 'text-success' : 'text-danger' }}"
-                                            >
-
-                                                {{ $transaction->type === 'in' ? '+' : '-' }}
-
-                                                Rp {{ number_format($transaction->amount, 0, ',', '.') }}
-
-                                            </td>
-
+                                            <td>{{ $transaction->transaction_date?->format('d/m/Y') ?? '-' }}</td>
+                                            <td>{{ $transaction->paymentAccount?->name ?? '-' }}</td>
+                                            <td>{{ $transaction->kind }}</td>
+                                            <td title="{{ $transaction->description }}">{{ Str::limit($transaction->description ?: '-', 40) }}</td>
+                                            <td style="text-align:right;" class="{{ $transaction->type === 'in' ? 'text-success' : 'text-danger' }}">{{ $transaction->type === 'in' ? '+' : '−' }} {{ $rp($transaction->amount) }}</td>
                                         </tr>
-
                                     @empty
-
-                                        <tr>
-
-                                            <td colspan="3">
-
-                                                <div class="empty-state">
-
-                                                    <div class="empty-state-text">
-                                                        No transactions found
-                                                    </div>
-
-                                                </div>
-
-                                            </td>
-
-                                        </tr>
-
+                                        <tr><td colspan="5"><div class="empty-state"><div class="empty-state-text">Tidak ada transaksi di periode ini</div></div></td></tr>
                                     @endforelse
-
                                 </tbody>
-
                             </table>
-
                         </div>
-
+                        @include('filament.pages.partials.analytics-pager', ['rows' => $data['transactions']])
                     </div>
-
                 </div>
-
             </div>
-
         @endif
 
-
-        {{-- =====================================================
-            PIPELINE
-        ====================================================== --}}
-
+        {{-- PIPELINE --}}
         @if($activeTab === 'pipeline')
+            @php $data = $this->getPipelineData(); @endphp
 
-            @php
-                $data = $this->getPipelineData();
-            @endphp
+            @include('filament.pages.partials.analytics-cards', ['cards' => [
+                ['icon' => 'flag', 'label' => 'Deal belum jadi', 'value' => $rp($data['open_value']), 'tone' => 'info', 'note' => $data['open_count'] . ' deal, sekarang'],
+                ['icon' => 'document-text', 'label' => 'Quotation belum jadi invoice', 'value' => $rp($data['waiting']['value']), 'note' => $data['waiting']['count'] . ' quotation, sekarang'],
+                ['icon' => 'clock', 'label' => 'Proforma belum dibayar', 'value' => $rp($data['proforma']['value']), 'tone' => 'warning', 'note' => $data['proforma']['count'] . ' proforma, sekarang'],
+                ['icon' => 'user-plus', 'label' => 'Deal baru', 'value' => $data['new_deals'], 'tone' => 'success', 'note' => $data['period']],
+            ]])
 
-
-            <div class="top-stats-grid">
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-flag class="stat-icon" />
-                            Total Pipeline
-                        </span>
-
-                        <span class="stat-mini-value text-primary">
-                            Rp {{ number_format($data['total_pipeline'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
+            <div class="overview-grid">
+                <div class="overview-col">
+                    @include('filament.pages.partials.analytics-list', ['title' => 'Semua deal menurut status', 'icon' => 'chart-pie', 'rows' => collect($data['stages'])
+                        ->map(fn ($stage, $name) => ['label' => $name, 'value' => $stage['count'], 'small' => $rp($stage['value'])])->values()->all()])
+                    @include('filament.pages.partials.analytics-list', ['title' => 'Uang diterima per klien, ' . $data['period'], 'icon' => 'users', 'empty' => 'Belum ada pembayaran klien di periode ini', 'rows' => [
+                        ...$data['top_clients']->map(fn ($amount, $client) => ['label' => $client, 'value' => $rp($amount), 'tone' => 'success'])->values()->all(),
+                        ...($data['paying'] ? [['label' => "Rata-rata dari {$data['paying']} klien yang membayar", 'value' => $rp($data['avg_client'])]] : []),
+                    ]])
                 </div>
 
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-chat-bubble-left-right class="stat-icon" />
-                            Negosiasi
-                        </span>
-
-                        <span class="stat-mini-value text-warning">
-
-                            {{ $data['stages']['Negosiasi']['count'] }}
-
-                            <small style="color:var(--an-muted);">
-                                ({{ number_format($data['stages']['Negosiasi']['value'], 0, ',', '.') }})
-                            </small>
-
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-clock class="stat-icon" />
-                            Menunggu Bayar
-                        </span>
-
-                        <span class="stat-mini-value text-info">
-
-                            {{ $data['stages']['Menunggu Pembayaran']['count'] }}
-
-                            <small style="color:var(--an-muted);">
-                                ({{ number_format($data['stages']['Menunggu Pembayaran']['value'], 0, ',', '.') }})
-                            </small>
-
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-folder class="stat-icon" />
-                            In Project
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-
-                            {{ $data['stages']['Dalam Tahap Project']['count'] }}
-
-                            <small style="color:var(--an-muted);">
-                                ({{ number_format($data['stages']['Dalam Tahap Project']['value'], 0, ',', '.') }})
-                            </small>
-
-                        </span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-
-            <div class="grid-2">
-
-                <div class="card">
-
-                    <div class="card-body">
-
-                        <h3 class="card-body-title">
-                            <x-heroicon-o-users class="section-icon" />
-                            Client Metrics
-                        </h3>
-
-                        <div class="mini-stats">
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    Total Clients
-                                </span>
-
-                                <span class="mini-stat-value">
-                                    {{ $data['clients'] }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    Total Revenue
-                                </span>
-
-                                <span class="mini-stat-value text-success">
-                                    Rp {{ number_format($data['revenue'], 0, ',', '.') }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    Avg Client Value
-                                </span>
-
-                                <span class="mini-stat-value">
-                                    Rp {{ number_format($data['avg_client'], 0, ',', '.') }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    Quotations
-                                </span>
-
-                                <span class="mini-stat-value">
-
-                                    {{ $data['pending_quotations'] + $data['approved_quotations'] }}
-
-                                    <small style="color:var(--an-muted);">
-                                        ({{ $data['pending_quotations'] }} pending)
-                                    </small>
-
-                                </span>
-
-                            </div>
-
+                <div class="overview-col">
+                    <div class="card">
+                        <div class="card-header">
+                            <h3><x-heroicon-o-document-text class="stat-icon" /> Quotation bertanggal {{ $data['period'] }}</h3>
+                            <span class="badge-count">{{ $data['quotations']->count() }}</span>
                         </div>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-        @endif
-
-
-        {{-- =====================================================
-            ASSETS
-        ====================================================== --}}
-
-        @if($activeTab === 'assets')
-
-            @php
-                $data = $this->getAssetsData();
-            @endphp
-
-
-            <div class="top-stats-grid">
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-building-office class="stat-icon" />
-                            Total Assets
-                        </span>
-
-                        <span class="stat-mini-value text-primary">
-                            {{ $data['total'] }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-banknotes class="stat-icon" />
-                            Total Value
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-                            Rp {{ number_format($data['total_value'], 0, ',', '.') }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-check-circle class="stat-icon" />
-                            Baik
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-                            {{ $data['by_condition']['Baik'] }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-exclamation-triangle class="stat-icon" />
-                            Rusak
-                        </span>
-
-                        <span class="stat-mini-value text-danger">
-
-                            {{ $data['by_condition']['Rusak Ringan'] + $data['by_condition']['Rusak Berat'] }}
-
-                        </span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-
-            <div class="grid-2">
-
-                {{-- CONDITION --}}
-
-                <div class="card">
-
-                    <div class="card-body">
-
-                        <h3 class="card-body-title">
-                            <x-heroicon-o-chart-pie class="section-icon" />
-                            Condition Overview
-                        </h3>
-
-                        <div class="mini-stats">
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-check-circle class="stat-icon" />
-                                    Baik
-                                </span>
-
-                                <span class="mini-stat-value text-success">
-                                    {{ $data['by_condition']['Baik'] }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-exclamation-triangle class="stat-icon" />
-                                    Rusak Ringan
-                                </span>
-
-                                <span class="mini-stat-value text-warning">
-                                    {{ $data['by_condition']['Rusak Ringan'] }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-x-circle class="stat-icon" />
-                                    Rusak Berat
-                                </span>
-
-                                <span class="mini-stat-value text-danger">
-                                    {{ $data['by_condition']['Rusak Berat'] }}
-                                </span>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-
-                {{-- ASSETS TABLE --}}
-
-                <div class="card">
-
-                    <div class="card-header">
-
-                        <h3>
-                            <x-heroicon-o-clipboard-document-list class="stat-icon" />
-                            All Assets
-                        </h3>
-
-                        <span class="badge-count">
-                            {{ $data['all']->total() }} total
-                        </span>
-
-                    </div>
-
-                    <div class="card-body" style="padding:0;">
-
                         <div class="table-wrapper">
-
-                            <table class="data-table">
-
-                                <thead>
-
-                                    <tr>
-
-                                        <th>Name</th>
-                                        <th>Purchase Date</th>
-                                        <th>Condition</th>
-                                        <th style="text-align:right;">Value</th>
-                                        <th>Responsible</th>
-
-                                    </tr>
-
-                                </thead>
-
+                            <table class="data-table" style="min-width:0;">
+                                <thead><tr><th>Tanggal</th><th>Klien</th><th style="text-align:right;">Total</th><th>Status</th></tr></thead>
                                 <tbody>
-
-                                    @forelse($data['all'] as $asset)
-
+                                    @forelse($data['quotations'] as $quotation)
                                         <tr>
-
-                                            <td>
-                                                <strong>{{ $asset->nama_barang }}</strong>
-                                            </td>
-
-                                            <td>
-                                                {{ $asset->tanggal_pembelian?->format('d/m/Y') ?? '-' }}
-                                            </td>
-
-                                            <td>
-
-                                                @switch($asset->kondisi)
-
-                                                    @case('Baik')
-                                                        <span class="badge badge-success">
-                                                            Baik
-                                                        </span>
-                                                        @break
-
-                                                    @case('Rusak Ringan')
-                                                        <span class="badge badge-warning">
-                                                            Rusak Ringan
-                                                        </span>
-                                                        @break
-
-                                                    @case('Rusak Berat')
-                                                        <span class="badge badge-danger">
-                                                            Rusak Berat
-                                                        </span>
-                                                        @break
-
-                                                    @default
-                                                        <span class="badge badge-gray">
-                                                            {{ $asset->kondisi }}
-                                                        </span>
-
-                                                @endswitch
-
-                                            </td>
-
-                                            <td style="text-align:right;">
-                                                Rp {{ number_format($asset->harga_barang, 0, ',', '.') }}
-                                            </td>
-
-                                            <td>
-                                                {{ $asset->user?->name ?? '-' }}
-                                            </td>
-
+                                            <td>{{ $quotation->date ? \Carbon\Carbon::parse($quotation->date)->format('d/m/Y') : '-' }}</td>
+                                            <td>{{ Str::limit(\App\Helpers\ClientLabel::of($quotation->nama_pic, $quotation->nama_perusahaan), 40) }}</td>
+                                            <td style="text-align:right;">{{ $rp($quotation->grand_total) }}</td>
+                                            <td><span class="badge {{ ['Approved' => 'badge-success', 'Converted' => 'badge-info', 'Rejected' => 'badge-danger'][$quotation->status] ?? 'badge-warning' }}">{{ $quotation->status }}</span></td>
                                         </tr>
-
                                     @empty
-
-                                        <tr>
-
-                                            <td colspan="5">
-
-                                                <div class="empty-state">
-
-                                                    <div class="empty-state-text">
-                                                        No assets found
-                                                    </div>
-
-                                                </div>
-
-                                            </td>
-
-                                        </tr>
-
+                                        <tr><td colspan="4"><div class="empty-state"><div class="empty-state-text">Tidak ada quotation bertanggal di periode ini</div></div></td></tr>
                                     @endforelse
-
                                 </tbody>
-
                             </table>
-
                         </div>
-
-
-                        @if($data['all']->hasPages())
-
-                            <div style="padding:1rem;">
-
-                                <div class="pagination">
-
-                                    @if($data['all']->onFirstPage())
-
-                                        <span class="pagination-btn disabled">
-                                            &laquo;
-                                        </span>
-
-                                    @else
-
-                                        <button
-                                            type="button"
-                                            wire:click="previousPage('assets_page')"
-                                            class="pagination-btn"
-                                        >
-                                            &laquo;
-                                        </button>
-
-                                    @endif
-
-
-                                    @php
-
-                                        $currentPage = $data['all']->currentPage();
-
-                                        $lastPage = $data['all']->lastPage();
-
-                                        $start = max(1, $currentPage - 2);
-
-                                        $end = min($lastPage, $currentPage + 2);
-
-                                    @endphp
-
-
-                                    @for($i = $start; $i <= $end; $i++)
-
-                                        @if($i == $currentPage)
-
-                                            <span class="pagination-btn active">
-                                                {{ $i }}
-                                            </span>
-
-                                        @else
-
-                                            <button
-                                                type="button"
-                                                wire:click="gotoPage({{ $i }}, 'assets_page')"
-                                                class="pagination-btn"
-                                            >
-                                                {{ $i }}
-                                            </button>
-
-                                        @endif
-
-                                    @endfor
-
-
-                                    @if($data['all']->hasMorePages())
-
-                                        <button
-                                            type="button"
-                                            wire:click="nextPage('assets_page')"
-                                            class="pagination-btn"
-                                        >
-                                            &raquo;
-                                        </button>
-
-                                    @else
-
-                                        <span class="pagination-btn disabled">
-                                            &raquo;
-                                        </span>
-
-                                    @endif
-
-                                </div>
-
-                            </div>
-
-                        @endif
-
                     </div>
-
                 </div>
-
             </div>
-
         @endif
 
-
-        {{-- =====================================================
-            PROJECTS
-        ====================================================== --}}
-
+        {{-- PROJECT --}}
         @if($activeTab === 'projects')
+            @php $data = $this->getProjectsData(); @endphp
 
-            @php
-                $data = $this->getProjectsData();
-            @endphp
+            @include('filament.pages.partials.analytics-cards', ['cards' => [
+                ['icon' => 'folder', 'label' => 'Project', 'value' => $data['total'], 'tone' => 'info', 'note' => 'Berjalan di ' . $data['period']],
+                ['icon' => 'arrow-path', 'label' => 'Belum selesai', 'value' => $data['active'], 'tone' => 'warning', 'note' => 'Tanpa yang di-hold'],
+                ['icon' => 'exclamation-triangle', 'label' => 'Terlambat', 'value' => $data['late'], 'tone' => 'danger', 'note' => 'Lewat deadline, belum selesai'],
+                ['icon' => 'check-circle', 'label' => 'Selesai', 'value' => $data['completed'], 'tone' => 'success', 'note' => $data['period']],
+            ]])
 
-
-            <div class="top-stats-grid three-stats projects-stats">
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-folder class="stat-icon" />
-                            Total Projects
-                        </span>
-
-                        <span class="stat-mini-value text-primary">
-                            {{ $data['total'] }}
-                        </span>
-
-                    </div>
-
+            <div class="card mb-section">
+                <div class="card-header">
+                    <h3><x-heroicon-o-clipboard-document-list class="stat-icon" /> Daftar project</h3>
+                    <span class="badge-count">{{ $data['by_status']->map(fn ($count, $status) => "{$status} {$count}")->implode(' · ') ?: '0' }}</span>
                 </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-clock class="stat-icon" />
-                            Active
-                        </span>
-
-                        <span class="stat-mini-value text-warning">
-                            {{ $data['active'] }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-
-                <div class="card stat-mini">
-
-                    <div class="stat-mini-content">
-
-                        <span class="stat-mini-label">
-                            <x-heroicon-o-check-circle class="stat-icon" />
-                            Completed
-                        </span>
-
-                        <span class="stat-mini-value text-success">
-                            {{ $data['completed'] }}
-                        </span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-
-            <div class="grid-2">
-
-                {{-- STATUS --}}
-
-                <div class="card">
-
-                    <div class="card-body">
-
-                        <h3 class="card-body-title">
-                            <x-heroicon-o-chart-pie class="section-icon" />
-                            Status Overview
-                        </h3>
-
-                        <div class="mini-stats">
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-pause-circle class="stat-icon" />
-                                    Not Started
-                                </span>
-
-                                <span class="mini-stat-value">
-                                    {{ $data['by_status']['Not Started'] }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-arrow-path class="stat-icon" />
-                                    On Progress
-                                </span>
-
-                                <span class="mini-stat-value text-warning">
-                                    {{ $data['by_status']['On Progress'] }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-check-circle class="stat-icon" />
-                                    Completed
-                                </span>
-
-                                <span class="mini-stat-value text-success">
-                                    {{ $data['by_status']['Completed'] }}
-                                </span>
-
-                            </div>
-
-
-                            <div class="mini-stat">
-
-                                <span class="mini-stat-label">
-                                    <x-heroicon-o-x-circle class="stat-icon" />
-                                    Cancelled
-                                </span>
-
-                                <span class="mini-stat-value text-danger">
-                                    {{ $data['by_status']['Cancelled'] }}
-                                </span>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-
-                {{-- PROJECT TABLE --}}
-
-                <div class="card">
-
-                    <div class="card-header">
-
-                        <h3>
-                            <x-heroicon-o-clipboard-document-list class="stat-icon" />
-                            All Projects
-                        </h3>
-
-                        <span class="badge-count">
-                            {{ $data['all']->total() }} total
-                        </span>
-
-                    </div>
-
-                    <div class="card-body" style="padding:0;">
-
-                        <div class="table-wrapper">
-
-                            <table class="data-table">
-
-                                <thead>
-
-                                    <tr>
-
-                                        <th>Project Name</th>
-                                        <th>Client</th>
-                                        <th>Start</th>
-                                        <th>End</th>
-                                        <th>Status</th>
-
-                                    </tr>
-
-                                </thead>
-
-                                <tbody>
-
-                                    @forelse($data['all'] as $project)
-
-                                        <tr>
-
-                                            <td>
-                                                <strong>
-                                                    {{ Str::limit($project->nama_project, 25) }}
-                                                </strong>
-                                            </td>
-
-                                            <td>
-                                                {{ Str::limit($project->Deal?->nama_perusahaan ?? '-', 15) }}
-                                            </td>
-
-                                            <td>
-                                                {{ $project->timeline_mulai?->format('d/m/Y') ?? '-' }}
-                                            </td>
-
-                                            <td>
-                                                {{ $project->timeline_selesai?->format('d/m/Y') ?? '-' }}
-                                            </td>
-
-                                            <td>
-
-                                                @switch($project->status)
-
-                                                    @case('Not Started')
-                                                        <span class="badge badge-gray">
-                                                            Not Started
-                                                        </span>
-                                                        @break
-
-                                                    @case('On Progress')
-                                                        <span class="badge badge-warning">
-                                                            On Progress
-                                                        </span>
-                                                        @break
-
-                                                    @case('Completed')
-                                                        <span class="badge badge-success">
-                                                            Completed
-                                                        </span>
-                                                        @break
-
-                                                    @case('Cancelled')
-                                                        <span class="badge badge-danger">
-                                                            Cancelled
-                                                        </span>
-                                                        @break
-
-                                                    @default
-                                                        <span class="badge badge-info">
-                                                            {{ $project->status }}
-                                                        </span>
-
-                                                @endswitch
-
-                                            </td>
-
-                                        </tr>
-
-                                    @empty
-
-                                        <tr>
-
-                                            <td colspan="5">
-
-                                                <div class="empty-state">
-
-                                                    <div class="empty-state-text">
-                                                        No projects found
-                                                    </div>
-
-                                                </div>
-
-                                            </td>
-
-                                        </tr>
-
-                                    @endforelse
-
-                                </tbody>
-
-                            </table>
-
-                        </div>
-
-
-                        @if($data['all']->hasPages())
-
-                            <div style="padding:1rem;">
-
-                                <div class="pagination">
-
-                                    @if($data['all']->onFirstPage())
-
-                                        <span class="pagination-btn disabled">
-                                            &laquo;
-                                        </span>
-
-                                    @else
-
-                                        <button
-                                            type="button"
-                                            wire:click="previousPage('projects_page')"
-                                            class="pagination-btn"
-                                        >
-                                            &laquo;
-                                        </button>
-
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Project</th><th>Klien</th><th>Mulai</th><th>Deadline</th><th>Status</th>
+                                @if($data['money'])<th style="text-align:right;">Uang masuk</th><th style="text-align:right;">Biaya</th><th style="text-align:right;">Laba</th>@endif
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse($data['all'] as $row)
+                                <tr>
+                                    <td><strong>{{ Str::limit($row['project']->nama_project, 35) }}</strong></td>
+                                    <td>{{ Str::limit($row['project']->deal?->nama_perusahaan ?? ($row['project']->nama_perusahaan ?: '-'), 25) }}</td>
+                                    <td>{{ $row['project']->timeline_mulai ? \Carbon\Carbon::parse($row['project']->timeline_mulai)->format('d/m/Y') : '-' }}</td>
+                                    <td class="{{ $row['late'] ? 'text-danger' : '' }}">{{ $row['end'] ? \Carbon\Carbon::parse($row['end'])->format('d/m/Y') : '-' }}{{ $row['late'] ? ' (terlambat)' : '' }}</td>
+                                    <td><span class="badge {{ $row['done'] ? 'badge-success' : ($row['status'] === 'Hold' ? 'badge-gray' : 'badge-info') }}">{{ $row['status'] }}</span></td>
+                                    @if($data['money'])
+                                        <td style="text-align:right;">{{ $row['money']['received'] === null ? '-' : $rp($row['money']['received']) }}</td>
+                                        <td style="text-align:right;">{{ $rp($row['money']['cost']) }}</td>
+                                        <td style="text-align:right;" class="{{ $row['money']['profit'] < 0 ? 'text-danger' : 'text-success' }}">{{ $row['money']['profit'] === null ? '-' : $rp($row['money']['profit']) }}</td>
                                     @endif
-
-
-                                    @php
-
-                                        $currentPage = $data['all']->currentPage();
-
-                                        $lastPage = $data['all']->lastPage();
-
-                                        $start = max(1, $currentPage - 2);
-
-                                        $end = min($lastPage, $currentPage + 2);
-
-                                    @endphp
-
-
-                                    @for($i = $start; $i <= $end; $i++)
-
-                                        @if($i == $currentPage)
-
-                                            <span class="pagination-btn active">
-                                                {{ $i }}
-                                            </span>
-
-                                        @else
-
-                                            <button
-                                                type="button"
-                                                wire:click="gotoPage({{ $i }}, 'projects_page')"
-                                                class="pagination-btn"
-                                            >
-                                                {{ $i }}
-                                            </button>
-
-                                        @endif
-
-                                    @endfor
-
-
-                                    @if($data['all']->hasMorePages())
-
-                                        <button
-                                            type="button"
-                                            wire:click="nextPage('projects_page')"
-                                            class="pagination-btn"
-                                        >
-                                            &raquo;
-                                        </button>
-
-                                    @else
-
-                                        <span class="pagination-btn disabled">
-                                            &raquo;
-                                        </span>
-
-                                    @endif
-
-                                </div>
-
-                            </div>
-
-                        @endif
-
-                    </div>
-
+                                </tr>
+                            @empty
+                                <tr><td colspan="8"><div class="empty-state"><div class="empty-state-text">Tidak ada project yang berjalan di periode ini</div></div></td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
                 </div>
-
+                @include('filament.pages.partials.analytics-pager', ['rows' => $data['all']])
             </div>
+            @if($data['money'])
+                <p class="text-sm" style="color:var(--an-muted);">Uang masuk, biaya, dan laba dihitung sejak project dimulai, sama dengan daftar Project. "-" berarti invoice klien dipakai beberapa project.</p>
+            @endif
+        @endif
 
+        {{-- ASET --}}
+        @if($activeTab === 'assets')
+            @php $data = $this->getAssetsData(); @endphp
+
+            @include('filament.pages.partials.analytics-cards', ['cards' => [
+                ['icon' => 'building-office', 'label' => 'Aset dimiliki', 'value' => $data['total'], 'tone' => 'info', 'note' => 'Sekarang, tanpa yang sudah dilepas'],
+                ['icon' => 'banknotes', 'label' => 'Harga beli', 'value' => $rp($data['total_value']), 'note' => 'Semua aset dimiliki'],
+                ['icon' => 'calculator', 'label' => 'Nilai buku', 'value' => $rp($data['book']), 'tone' => 'success', 'note' => $data['without_group'] ? $data['without_group'] . ' aset belum punya kelompok harta' : 'Setelah penyusutan'],
+                ['icon' => 'calendar', 'label' => 'Dibeli', 'value' => $rp($data['bought']['value']), 'note' => $data['bought']['count'] . ' aset, ' . $data['period']],
+            ]])
+
+            <div class="card mb-section">
+                <div class="card-header">
+                    <h3><x-heroicon-o-clipboard-document-list class="stat-icon" /> Daftar aset</h3>
+                    <span class="badge-count">{{ $data['by_condition']->map(fn ($group, $condition) => "{$condition} {$group['count']}")->implode(' · ') ?: '0' }}</span>
+                </div>
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead><tr><th>Nama</th><th>Tanggal beli</th><th>Kondisi</th><th style="text-align:right;">Harga beli</th><th style="text-align:right;">Nilai buku</th><th>Penanggung jawab</th></tr></thead>
+                        <tbody>
+                            @forelse($data['all'] as $asset)
+                                <tr>
+                                    <td><strong>{{ $asset->nama_barang }}</strong></td>
+                                    <td>{{ $asset->tanggal_pembelian?->format('d/m/Y') ?? '-' }}</td>
+                                    <td><span class="badge {{ $asset->kondisi === 'Baru' ? 'badge-success' : 'badge-gray' }}">{{ $asset->kondisi ?: '-' }}</span></td>
+                                    <td style="text-align:right;">{{ $rp($asset->harga_barang) }}</td>
+                                    <td style="text-align:right;">{{ $rp($asset->state['book']) }}</td>
+                                    <td>{{ $asset->user?->name ?? '-' }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="6"><div class="empty-state"><div class="empty-state-text">Belum ada aset</div></div></td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+                @include('filament.pages.partials.analytics-pager', ['rows' => $data['all']])
+            </div>
         @endif
 
     </div>

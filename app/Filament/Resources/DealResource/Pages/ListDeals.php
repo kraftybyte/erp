@@ -8,6 +8,7 @@ use App\Exports\SampleExport;
 use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 use Maatwebsite\Excel\Facades\Excel;
+use Maatwebsite\Excel\Validators\ValidationException;
 
 
 class ListDeals extends ListRecords
@@ -33,13 +34,29 @@ class ListDeals extends ListRecords
                 ->form([
                     \Filament\Forms\Components\FileUpload::make('file')
                         ->label('File Excel')
-                        ->acceptedFileTypes(['xlsx', 'xls', 'csv'])
+                        ->acceptedFileTypes([
+                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            'application/vnd.ms-excel',
+                            'text/csv',
+                            'text/plain',
+                        ])
+                        // Berisi data klien: dibaca langsung, tidak disimpan di folder publik.
+                        ->storeFiles(false)
                         ->required(),
                 ])
                 ->action(function (array $data) {
-                    $path = storage_path('app/' . $data['file']);
+                    try {
+                        Excel::import(new DealImport(), $data['file']);
+                    } catch (ValidationException $e) {
+                        \Filament\Notifications\Notification::make()
+                            ->title('Import dibatalkan, tidak ada data yang masuk')
+                            ->body(collect($e->failures())->take(5)->map(fn ($failure) => "Baris {$failure->row()}: " . implode(' ', $failure->errors()))->implode('<br>'))
+                            ->danger()
+                            ->persistent()
+                            ->send();
 
-                    Excel::import(new DealImport(), $path);
+                        return;
+                    }
 
                     \Filament\Notifications\Notification::make()
                         ->title('Import Berhasil')

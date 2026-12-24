@@ -23,6 +23,7 @@ class ViewLeads extends ViewRecord
                     ->label('Nama Perusahaan'),
 
                 Infolists\Components\TextEntry::make('email')
+                    ->placeholder('-')
                     ->label('Email'),
 
                 Infolists\Components\TextEntry::make('telephone')

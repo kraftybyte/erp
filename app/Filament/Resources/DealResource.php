@@ -52,14 +52,9 @@ class DealResource extends Resource
                         ->maxLength(255),
 
                     Forms\Components\TextInput::make('email')
-                        ->email()
+                        ->emailOrDash()
                         ->maxLength(255)
-                        ->default('-')
-                        ->dehydrateStateUsing(fn ($state) => blank($state) ? '-' : $state)
-                        ->rules([
-                            'nullable',
-                            'email',
-                        ]),
+                        ->default('-'),
 
                     Forms\Components\TextInput::make('telephone')
                         ->required()

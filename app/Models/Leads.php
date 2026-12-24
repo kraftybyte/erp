@@ -26,6 +26,12 @@ class Leads extends Model
         'product_id',
     ];
 
+    /** Email tidak wajib: kosong disimpan sebagai "-", dari form, convert, import, maupun otomatis. */
+    protected static function booted(): void
+    {
+        static::saving(fn (self $record) => $record->email = filled($record->email) ? trim($record->email) : '-');
+    }
+
     public function product()
     {
         return $this->belongsToMany(Product::class, 'lead_product', 'lead_id', 'product_id');

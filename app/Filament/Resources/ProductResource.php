@@ -52,8 +52,9 @@ class ProductResource extends Resource
                             ->label('Harga Layanan')
                             ->numeric()
                             ->required()
-                            ->reactive()
-                            ->step(1), // Reactive untuk memicu update
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(fn (callable $set, $state, $get) => $set('total_harga', static::calculateTotalHarga($state, $get('pajak'))))
+                            ->step(1),
                         Forms\Components\Select::make('pajak')
                             ->label('Pajak')
                             ->multiple()
@@ -69,12 +70,8 @@ class ProductResource extends Resource
                         Forms\Components\TextInput::make('total_harga')
                             ->label('Total Harga')
                             ->numeric()
-                            ->reactive() // Pastikan ini juga reaktif
-                            ->afterStateUpdated(function (callable $set, $state, $get) {
-                                $harga = $get('harga_layanan') ?? 0;
-                                $pajak = $get('pajak') ?? [];
-                                $set('total_harga', static::calculateTotalHarga($harga, $pajak));
-                            }),
+                            // Selalu harga + pajak (dihitung lagi di model saat disimpan).
+                            ->readOnly(),
                     ])
                     ->columns([
                         'sm' => 1,
@@ -88,7 +85,7 @@ class ProductResource extends Resource
 public static function calculateTotalHarga($hargaLayanan, $pajak): float
 {
     if (!$hargaLayanan || empty($pajak)) {
-        return $hargaLayanan ?? 0;
+        return (float) ($hargaLayanan ?: 0);
     }
 
     $pajakValues = array_map('floatval', (array) $pajak);

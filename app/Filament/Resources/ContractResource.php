@@ -63,7 +63,7 @@ class ContractResource extends Resource
                                         $set('client_name_full', $deal->nama_perusahaan);
                                         $set('client_address', $deal->alamat);
                                         $set('client_phone', $deal->telephone);
-                                        $set('client_email', $deal->email);
+                                        $set('client_email', \App\Helpers\ClientLabel::email($deal->email));
 
                                         // Auto-fill products - combine all product details
                                         $productLines = [];
@@ -100,7 +100,7 @@ class ContractResource extends Resource
 
                         TextInput::make('client_email')
                             ->label('Email Klien')
-                            ->email(),
+                            ->emailOrDash(),
                     ]),
 
                 // Section 3: Contract Type
@@ -222,7 +222,7 @@ class ContractResource extends Resource
                                     ->label('Durasi (Bulan)')
                                     ->numeric()
                                     ->default(3)
-                                    ->reactive()
+                                    ->live(onBlur: true)
                                     ->afterStateUpdated(function ($state, callable $set, callable $get) {
                                         if ($state && $get('effective_date')) {
                                             $start = \Carbon\Carbon::parse($get('effective_date'));
