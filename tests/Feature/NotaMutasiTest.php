@@ -25,7 +25,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\TestCase;
 
-/** Struk dari Pembayaran tanpa bukti ke expense/advance, dan halaman Nota vs Mutasi. */
+/** Struk dari Pembayaran tanpa bukti ke expense/advance, dan halaman Mutasi vs Nota. */
 class NotaMutasiTest extends TestCase
 {
     use DatabaseTransactions;
@@ -90,6 +90,8 @@ class NotaMutasiTest extends TestCase
     {
         $plafon  = $this->advance(['amount' => 100_000, 'pay_parallel' => true, 'status' => Advance::STATUS_DISETUJUI]);
         $payment = $this->unproven(900_000);
+        // Mutasinya baru saja dicatat orang lain.
+        BankMutation::create(['payment_account_id' => $this->bank->id, 'fingerprint' => $payment->fingerprint, 'mutation_date' => '2019-03-10', 'direction' => 'out', 'amount' => 900_000, 'description' => 'x', 'targets' => [], 'upload' => 'x']);
 
         $this->upload($payment, ['as' => 'advance', 'advance_id' => $plafon->id, 'name' => 'Kayu', 'receipt_date' => '2019-03-09'])->assertNotified('Struk belum tersimpan');
 
@@ -118,13 +120,16 @@ class NotaMutasiTest extends TestCase
         $invoice = Invoice::query()->first() ?? $this->markTestSkipped('Butuh satu invoice lokal.');
         $this->transaction('in', 800_000, 'invoice', $invoice->id);
         $open = $this->unproven(25_000);
+        foreach (['petty_cash' => 40_000, 'bank_fee' => 6_500] as $type => $amount) {
+            BankMutation::create(['payment_account_id' => $this->bank->id, 'fingerprint' => Str::random(20), 'mutation_date' => '2019-03-06', 'direction' => 'out', 'amount' => $amount, 'description' => $type, 'targets' => [['type' => $type, 'amount' => $amount]], 'upload' => 'x']);
+        }
 
         $month = $this->month();
 
-        // Keluar 1.050.000 − kembali 100.000; nota 600.000 + 50.000 + 70.000.
-        $this->assertEquals(['nota' => 720_000, 'out' => 950_000, 'difference' => 230_000, 'unproven' => 25_000, 'unmatched' => 120_000], $month['figures']);
+        // Mutasi 1.000.000 + 25.000 + petty cash 40.000 − kembali 100.000; biaya bank tidak ikut. Nota 600.000 + 50.000 + 70.000.
+        $this->assertEquals(['nota' => 720_000, 'mutasi' => 965_000, 'difference' => 245_000, 'unproven' => 25_000, 'unmatched' => 120_000], $month['figures']);
         $this->assertFalse($month['balanced']);
-        $this->assertSame(["advance:{$advance->id}", "expense:{$unpaid->id}"], $month['differences']->pluck('key')->all());
+        $this->assertSame(["advance:{$advance->id}", "expense:{$unpaid->id}", "expense:{$matched->id}", 'lain:Petty cash', "tanpa-bukti:{$open->id}"], $month['differences']->pluck('key')->all());
         $this->assertEquals($month['figures']['difference'], $month['differences']->sum('difference'), 'Rinciannya menjumlah tepat ke selisih bulan itu.');
 
         $status = $month['nota']->mapWithKeys(fn (array $row) => [$row['key'] => $row['status']]);
@@ -132,7 +137,7 @@ class NotaMutasiTest extends TestCase
         $this->assertSame([800_000.0, $invoice->id], [$month['in']->sole()['amount'], $month['in']->sole()['invoice']->id]);
 
         $page = Livewire::withQueryParams(['bulan' => self::MONTH])->test(NotaMutasi::class)
-            ->assertSee('Belum balance')->assertSee('Rp 230.000')->assertSee("Advance #{$advance->id}");
+            ->assertSee('Belum balance')->assertSee('Rp 245.000')->assertSee("Advance #{$advance->id}");
         $page->set('tab', 'nota')->assertSee('Lewat transfer advance');
         $page->set('tab', 'keluar')->assertSee($open->description);
         $page->set('tab', 'masuk')->assertSee($invoice->uuid);

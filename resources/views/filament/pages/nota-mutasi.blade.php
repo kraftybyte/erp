@@ -54,31 +54,33 @@
         </div>
 
         <x-filament::section>
-            <p @class(['nm-verdict', 'is-ok' => $balanced])>
-                @if ($balanced)
-                    Balance: semua uang keluar {{ $periode }} sama dengan notanya.
+            <p @class(['nm-verdict', 'is-ok' => $balanced && $uploaded])>
+                @if ($balanced && $uploaded)
+                    Balance: semua uang keluar di mutasi {{ $periode }} sama dengan notanya.
+                @elseif (! $uploaded)
+                    Belum ada mutasi {{ $periode }}. Unggah mutasinya dulu supaya bisa dibandingkan dengan nota.
                 @elseif (abs($selisih) < 1)
                     Totalnya sama, tapi masih ada yang belum cocok satu per satu.
                 @else
-                    Belum balance: {{ $selisih > 0 ? 'uang keluar lebih besar dari nota' : 'nota lebih besar dari uang keluar' }}, selisih {{ $rp(abs($selisih)) }}.
+                    Belum balance: {{ $selisih > 0 ? 'mutasi lebih besar dari nota' : 'nota lebih besar dari mutasi' }}, selisih {{ $rp(abs($selisih)) }}.
                 @endif
             </p>
             <dl class="nm-figures">
+                <div><dt>Keluar di mutasi bank</dt><dd>{{ $rp($figures['mutasi']) }}</dd></div>
                 <div><dt>Total nota (realisasi)</dt><dd>{{ $rp($figures['nota']) }}</dd></div>
-                <div><dt>Uang keluar tercatat</dt><dd>{{ $rp($figures['out']) }}</dd></div>
                 <div><dt>Nota belum ada di mutasi</dt><dd>{{ $rp($figures['unmatched']) }}</dd></div>
                 <div><dt>Di mutasi, belum dicatat</dt><dd>{{ $rp($figures['unproven']) }}</dd></div>
             </dl>
             <p class="nm-explain">
-                Nota dihitung menurut tanggal struk, uang keluar menurut tanggal transaksi (sudah dikurangi sisa advance yang dikembalikan).
+                Mutasi dihitung menurut tanggal bank (tanpa biaya bank, dikurangi sisa advance yang dikembalikan), nota menurut tanggal struk.
                 @if ($figures['unproven'] > 0 && \App\Filament\Resources\UnprovenPaymentResource::canViewAny())
-                    Yang sudah keluar di mutasi tapi belum dicatat tidak ikut dihitung: <a href="{{ \App\Filament\Resources\UnprovenPaymentResource::getUrl() }}">unggah struknya di Pembayaran tanpa bukti</a>.
+                    Yang belum dicatat ikut dihitung di mutasi: <a href="{{ \App\Filament\Resources\UnprovenPaymentResource::getUrl() }}">unggah struknya di Pembayaran tanpa bukti</a>.
                 @endif
             </p>
         </x-filament::section>
 
         <x-filament::tabs label="Daftar transaksi">
-            @foreach (['selisih' => ['Yang tidak cocok', $differences], 'nota' => ['Semua nota', $nota], 'keluar' => ['Uang keluar', $out], 'masuk' => ['Uang masuk & invoice', $in]] as $key => [$label, $list])
+            @foreach (['selisih' => ['Yang tidak cocok', $differences], 'nota' => ['Semua nota', $nota], 'keluar' => ['Uang keluar di ERP', $out], 'masuk' => ['Uang masuk & invoice', $in]] as $key => [$label, $list])
                 <x-filament::tabs.item :active="$tab === $key" wire:click="$set('tab', '{{ $key }}')" :badge="$list->count() ?: null">{{ $label }}</x-filament::tabs.item>
             @endforeach
         </x-filament::tabs>
@@ -91,7 +93,7 @@
             @elseif ($tab === 'selisih')
                 <div class="nm-wrap">
                     <table class="nm-table">
-                        <thead><tr><th>Pengajuan</th><th class="num">Uang keluar</th><th class="num">Nota</th><th class="num">Selisih</th><th>Di mutasi?</th></tr></thead>
+                        <thead><tr><th>Pengajuan</th><th class="num">Mutasi</th><th class="num">Nota</th><th class="num">Selisih</th><th>Di mutasi?</th></tr></thead>
                         <tbody>
                             @foreach ($rows as $row)
                                 <tr wire:key="d-{{ $row['key'] }}">
@@ -171,7 +173,7 @@
                                 </tr>
                             @endforeach
                         </tbody>
-                        <tfoot><tr><td></td><td>{{ $tab === 'keluar' ? 'Total tercatat di ERP' : 'Total' }}</td><td></td><td class="num">{{ $rp($rows->where('key', '!=', 'tanpa-bukti')->sum('amount')) }}</td><td></td><td></td></tr></tfoot>
+                        <tfoot><tr><td></td><td>{{ $tab === 'keluar' ? 'Total tercatat di ERP' : 'Total' }}</td><td></td><td class="num">{{ $rp($rows->reject(fn ($row) => str_starts_with($row['key'] ?? '', 'tanpa-bukti'))->sum('amount')) }}</td><td></td><td></td></tr></tfoot>
                     </table>
                 </div>
             @endif

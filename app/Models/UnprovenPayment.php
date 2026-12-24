@@ -47,8 +47,9 @@ class UnprovenPayment extends Model
     }
 
     /**
-     * Baris uang keluar yang tidak berpasangan (status none) disimpan atau
-     * petunjuknya diperbarui; tanda beres yang sudah ada tidak diubah.
+     * Baris uang keluar yang belum dicatat disimpan atau petunjuknya diperbarui,
+     * juga yang sudah ada pasangannya: mutasi bulan itu harus lengkap walau
+     * Finance belum menekan Catat. Tanda beres yang sudah ada tidak diubah.
      *
      * @param  array<int, array>  $rows     baris mutasi (StatementReader)
      * @param  array<int, array>  $results  hasil MutationMatcher::match untuk baris yang sama
@@ -59,9 +60,13 @@ class UnprovenPayment extends Model
         $records = [];
 
         foreach ($rows as $index => $row) {
-            if ($row['direction'] !== 'out' || ($results[$index]['status'] ?? null) !== 'none') {
+            $result = $results[$index] ?? [];
+
+            if ($row['direction'] !== 'out' || ! in_array($result['status'] ?? null, ['none', 'review', 'sure', 'recorded'], true)) {
                 continue;
             }
+
+            $candidate = $result['candidates'][$result['pick'] ?? 0] ?? null;
 
             $records[] = [
                 'payment_account_id' => $account->id,
@@ -69,7 +74,7 @@ class UnprovenPayment extends Model
                 'mutation_date'      => $row['date'],
                 'amount'             => $row['amount'],
                 'description'        => $row['description'],
-                'note'               => $results[$index]['note'] ?? null,
+                'note'               => $candidate ? self::pairNote($candidate) : ($result['note'] ?? null),
                 'created_at'         => $now,
                 'updated_at'         => $now,
             ];
@@ -78,6 +83,12 @@ class UnprovenPayment extends Model
         if ($records !== []) {
             static::upsert($records, ['payment_account_id', 'fingerprint'], ['note', 'updated_at']);
         }
+    }
+
+    /** Petunjuk baris yang sudah ada pasangannya. */
+    public static function pairNote(array $candidate): string
+    {
+        return "Ada pasangan: {$candidate['label']}. Klik Cocokkan untuk mencatat.";
     }
 
     /** Baris mutasi untuk MutationMatcher / MutationRecorder. */

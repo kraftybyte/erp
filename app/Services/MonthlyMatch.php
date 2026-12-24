@@ -14,9 +14,9 @@ use App\Models\UnprovenPayment;
 use Illuminate\Support\Collection;
 
 /**
- * Nota vs mutasi satu bulan: semua nota (expense + realisasi advance, menurut
- * tanggal struk) dibanding uang keluar rekening (menurut tanggal transaksi),
- * dirinci per pengajuan sehingga jumlah selisihnya sama persis dengan selisih
+ * Mutasi vs nota satu bulan: uang keluar di mutasi bank (menurut tanggal bank;
+ * tanpa biaya bank, dikurangi sisa advance yang dikembalikan) dibanding semua
+ * nota (expense + realisasi advance, menurut tanggal struk), dirinci per pengajuan sehingga jumlah selisihnya sama persis dengan selisih
  * bulan itu, dan tiap baris diberi tahu ada tidaknya di mutasi bank.
  *
  * Status mutasi: mutasi = dicocokkan ke satu transfer; advance = transfer
@@ -39,7 +39,7 @@ class MonthlyMatch
     private Collection $boxes;
 
     /**
-     * @return array{figures: array<string, float>, balanced: bool, differences: Collection, nota: Collection, out: Collection, in: Collection}
+     * @return array{figures: array<string, float>, balanced: bool, uploaded: bool, differences: Collection, nota: Collection, out: Collection, in: Collection}
      */
     public function month(ReportPeriod $range): array
     {
@@ -56,21 +56,23 @@ class MonthlyMatch
         $nota        = $this->nota($lines);
         $out         = $this->out($outgoing);
         $unproven    = $this->unproven($range);
-        $differences = $this->differences($nota, $out);
+        $bank        = $this->bank($range)->concat($out->filter(fn (array $row) => $row['amount'] < 0))->concat($unproven->where('proof', 'belum'));
+        $differences = $this->differences($nota, $bank);
         $sum         = fn (Collection $rows) => round((float) $rows->sum('amount'), 2);
         $open        = $unproven->where('proof', 'belum');
 
         $figures = [
             'nota'       => $sum($nota),
-            'out'        => $sum($out),
-            'difference' => round($sum($out) - $sum($nota), 2),
+            'mutasi'     => $sum($bank),
+            'difference' => round($sum($bank) - $sum($nota), 2),
             'unproven'   => $sum($open),
             'unmatched'  => $sum($nota->whereIn('status', ['erp', 'belum'])),
         ];
 
         return [
             'figures'     => $figures,
-            'balanced'    => abs($figures['difference']) < self::TOLERANCE && $differences->isEmpty() && $open->isEmpty(),
+            'balanced'    => $differences->isEmpty(),
+            'uploaded'    => $bank->contains(fn (array $row) => $row['amount'] > 0),
             'differences' => $differences,
             'nota'        => $nota,
             'out'         => $out->concat($unproven)->sortBy('date')->values(),
@@ -203,7 +205,7 @@ class MonthlyMatch
     private function unproven(ReportPeriod $range): Collection
     {
         return $range->apply(UnprovenPayment::with('paymentAccount'), 'mutation_date')->get()->map(fn (UnprovenPayment $payment) => [
-            'key'      => 'tanpa-bukti',
+            'key'      => "tanpa-bukti:{$payment->id}",
             'date'     => $payment->mutation_date->toDateString(),
             'label'    => (string) $payment->description,
             'account'  => $payment->paymentAccount?->name ?? '-',
@@ -214,6 +216,31 @@ class MonthlyMatch
             'status'   => 'mutasi',
             'mutation' => null,
         ]);
+    }
+
+    /** Uang keluar di mutasi yang sudah dicatat, satu baris per yang dibayarnya. */
+    private function bank(ReportPeriod $range): Collection
+    {
+        $mutations = $range->apply(BankMutation::where('direction', 'out'), 'mutation_date')->get();
+        $targets   = $mutations->flatMap(fn (BankMutation $mutation) => $mutation->targets ?? []);
+        $advances  = RealisasiItem::withTrashed()->with('realizasi')->whereKey($targets->where('type', 'nota')->pluck('id'))->get()
+            ->mapWithKeys(fn (RealisasiItem $item) => [$item->id => $item->realizasi?->advance_id]);
+
+        return $mutations->flatMap(fn (BankMutation $mutation) => collect($mutation->targets ?? [])
+            ->reject(fn (array $target) => $target['type'] === 'bank_fee')
+            ->map(fn (array $target) => [
+                'key'    => match ($target['type']) {
+                    'expense', 'new_expense' => "expense:{$target['id']}",
+                    'advance'                => "advance:{$target['id']}",
+                    'nota'                   => 'advance:' . ($target['advance_id'] ?? $advances[$target['id']] ?? ''),
+                    'petty_cash'             => 'lain:Petty cash',
+                    default                  => 'lain:Lainnya',
+                },
+                'date'   => $mutation->mutation_date->toDateString(),
+                'label'  => (string) $mutation->description,
+                // Satu tujuan: nominal banknya; satu transfer untuk beberapa: bagiannya masing-masing.
+                'amount' => (float) (count($mutation->targets) === 1 ? $mutation->amount : $target['amount']),
+            ]))->values();
     }
 
     private function in(Collection $transactions): Collection
@@ -237,13 +264,13 @@ class MonthlyMatch
     }
 
     /**
-     * Pengajuan (atau jenis transaksi) yang uang keluarnya tidak sama dengan
-     * notanya bulan ini. Jumlah kolom selisih = selisih bulan itu.
+     * Pengajuan (atau jenis transfer) yang uang keluarnya di mutasi tidak sama
+     * dengan notanya bulan ini. Jumlah kolom selisih = selisih bulan itu.
      */
-    private function differences(Collection $nota, Collection $out): Collection
+    private function differences(Collection $nota, Collection $bank): Collection
     {
         $notaByKey = $nota->groupBy('key');
-        $outByKey  = $out->groupBy('key');
+        $outByKey  = $bank->groupBy('key');
         $keys      = $notaByKey->keys()->merge($outByKey->keys())->unique();
         $ids       = fn (string $type) => $keys->filter(fn (string $key) => str_starts_with($key, "{$type}:"))->map(fn (string $key) => (int) substr($key, strlen($type) + 1));
         $advances  = Advance::withTrashed()->with('project.deal')->whereKey($ids('advance'))->get()->keyBy('id');
@@ -255,29 +282,31 @@ class MonthlyMatch
             $spent      = round((float) $payments->sum('amount'), 2);
             $proven     = round((float) $notes->sum('amount'), 2);
             [$type, $id] = explode(':', $key, 2);
-            $rows       = $notes->concat($payments);
 
             return [
                 'key'        => $key,
                 'label'      => match ($type) {
                     'advance' => trim("Advance #{$id} · " . ($advances->get((int) $id)?->projectLabel() ?? ''), ' ·'),
                     'expense' => trim("Expense #{$id} · " . ($expenses->get((int) $id)?->keterangan_expense ?? ''), ' ·'),
+                    'tanpa-bukti' => $payments->first()['label'],
                     default   => $id,
                 },
                 'out'        => $spent,
                 'nota'       => $proven,
                 'difference' => round($spent - $proven, 2),
                 'reason'     => match (true) {
-                    $type === 'lain'                       => 'Uang keluar tanpa nota di ERP',
-                    $type === 'expense' && $payments->isEmpty() => 'Nota bulan ini, pembayarannya belum dicatat atau di bulan lain',
-                    $type === 'expense' && $notes->isEmpty()    => 'Dibayar bulan ini, notanya bertanggal ' . ($expenses->get((int) $id)?->submission_date?->locale('id')->translatedFormat('j M Y') ?? 'lain'),
-                    $payments->isEmpty()                   => 'Ada nota, tidak ada uang keluar bulan ini',
-                    $notes->isEmpty()                      => 'Uang keluar, belum ada nota bulan ini',
-                    $spent > $proven                       => 'Nota kurang dari uang keluar',
-                    default                                => 'Nota lebih besar dari uang keluar',
+                    $type === 'lain'                       => 'Ada di mutasi, notanya masuk lewat pengajuan masing-masing',
+                    $type === 'tanpa-bukti'                => 'Ada di mutasi, belum dicatat di ERP',
+                    $type === 'expense' && $payments->isEmpty() => 'Ada nota, transfernya belum ada di mutasi bulan ini',
+                    $type === 'expense' && $notes->isEmpty()    => 'Ditransfer bulan ini, notanya bertanggal ' . ($expenses->get((int) $id)?->submission_date?->locale('id')->translatedFormat('j M Y') ?? 'lain'),
+                    $payments->isEmpty()                   => 'Ada nota, transfernya belum ada di mutasi bulan ini',
+                    $notes->isEmpty()                      => 'Ditransfer, belum ada nota bulan ini',
+                    $spent > $proven                       => 'Nota kurang dari yang ditransfer',
+                    default                                => 'Nota lebih besar dari yang ditransfer',
                 },
-                'matched'    => $rows->whereIn('status', ['mutasi', 'advance'])->count(),
-                'expected'   => $rows->where('status', '!=', 'kas_kecil')->count(),
+                // Tanpa nota: barisnya sendiri memang dari mutasi.
+                'matched'    => $notes->isEmpty() ? 1 : $notes->whereIn('status', ['mutasi', 'advance'])->count(),
+                'expected'   => $notes->isEmpty() ? 1 : $notes->where('status', '!=', 'kas_kecil')->count(),
             ];
         })
             ->filter(fn (array $row) => abs($row['difference']) >= self::TOLERANCE)

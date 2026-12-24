@@ -61,21 +61,10 @@ class RealisasiService
         $this->validateBatchItems($items);
 
         $batch = DB::transaction(function () use ($advance, $data, $items, $files) {
-            // Calculate current total and new batch total
-            $currentTotal = $this->getTotalRealisasi($advance);
-            $newBatchTotal = $this->calculateItemsTotal($items);
-            $newTotal = $currentTotal + $newBatchTotal;
-
             // Check if this is the first batch - if so, update status to 'Sudah di-Realisasi User'
             $isFirstBatch = $advance->realizasis()->count() === 0;
 
             $box = self::batchBox($advance, $data);
-
-            // Kelebihan yang dulu disetujui tidak berlaku untuk nota baru yang
-            // melewati plafon lagi: ditahan dulu sampai disetujui.
-            if ($box && $advance->overrun_approved_by && round($newTotal - $advance->realisasiBasis(), 2) >= self::EXACT_MATCH_TOLERANCE) {
-                $advance->update(['overrun_approved_by' => null, 'overrun_approved_at' => null]);
-            }
 
             // Create batch
             $batch = Realisasi::create([
@@ -202,7 +191,7 @@ class RealisasiService
             $totalRealisasi = $this->getTotalRealisasi($advance);
             $remaining = $advance->realisasiBasis() - $totalRealisasi;
 
-            if ($remaining < 0 && !$advance->overrun_approved_by) {
+            if ($remaining < 0 && !$advance->overrunCleared()) {
                 throw new \InvalidArgumentException('Realisasi melebihi advance. Finance harus menyetujui overrun terlebih dahulu.');
             }
             return;
@@ -418,7 +407,7 @@ class RealisasiService
                 'status'  => 'empty',
                 'message' => 'Belum ada realisasi maupun pembayaran. Struk pembelian bisa langsung dikirim; Finance membayar sesuai realisasi.',
             ]),
-            $overrun >= self::EXACT_MATCH_TOLERANCE && ! $advance->overrun_approved_by => array_merge($result, [
+            $overrun >= self::EXACT_MATCH_TOLERANCE && ! $advance->overrunCleared() => array_merge($result, [
                 'status'  => 'over_run',
                 'overrun' => $overrun,
                 'message' => 'Realisasi melebihi yang disetujui ' . $rupiah($overrun) . '. Butuh persetujuan Finance.',

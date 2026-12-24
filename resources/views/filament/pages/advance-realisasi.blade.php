@@ -276,7 +276,7 @@
                             @endforeach
                         </x-filament::input.select>
                     </x-filament::input.wrapper>
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">Kas Kecil langsung dipotong pada tanggal struk. Nota yang melewati plafon ditahan sampai kelebihannya disetujui.</p>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">Rekening ini langsung dipotong pada tanggal struk.</p>
                 </div>
             @endif
 

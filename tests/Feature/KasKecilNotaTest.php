@@ -106,29 +106,27 @@ class KasKecilNotaTest extends TestCase
         $this->assertBalance(9_700_000);
     }
 
-    public function test_nota_melewati_plafon_ditahan_sampai_disetujui(): void
+    /** Plafon hanya acuan: setiap nota masuk dan memotong tanpa persetujuan kelebihan. */
+    public function test_nota_melewati_plafon_tetap_memotong(): void
     {
         $advance = $this->advance(1_000_000);
         $this->batch($advance, 700_000);
         $this->batch($advance, 800_000);
-
-        $this->assertBalance(9_300_000);
-        $this->assertSame('over_run', app(RealisasiService::class)->evaluateStatus($advance->fresh())['status']);
-
-        $this->actingAs($this->finance);
-        $page = Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])
-            ->assertSee('Belum dipotong dari Kas Kecil Tes')
-            ->callAction('approveOverrun');
-        $this->assertBalance(8_500_000);
-        $page->assertDontSee('Belum dipotong dari')->assertSet('status', 'exact_match');
-
-        // Melewati lagi setelah disetujui: ditahan lagi, yang sudah dipotong tidak ditarik.
         $this->batch($advance, 250_000);
-        $this->assertBalance(8_500_000);
-        $this->assertNull($advance->fresh()->overrun_approved_by);
-        app(RealisasiService::class)->approveOverrun($advance->fresh());
+
         $this->assertBalance(8_250_000);
         $this->assertEquals(1_750_000, $advance->fresh()->paid);
+        $this->assertTrue($advance->fresh()->canRealisasi());
+        $this->assertSame('exact_match', app(RealisasiService::class)->evaluateStatus($advance->fresh())['status']);
+
+        $this->actingAs($this->finance);
+        Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])->assertActionHidden('approveOverrun')->assertDontSee('Belum dipotong dari');
+
+        // Setting mati: aturan lama, kelebihan menunggu persetujuan.
+        $this->setting(false);
+        $old = $this->advance(100_000, ['pay_parallel' => true]);
+        $this->batch($old, 150_000);
+        $this->assertSame('over_run', app(RealisasiService::class)->evaluateStatus($old->fresh())['status']);
     }
 
     public function test_uang_yang_sudah_dibayar_tidak_dipotong_dua_kali(): void
@@ -311,7 +309,7 @@ class KasKecilNotaTest extends TestCase
         $this->assertEqualsWithDelta(10_000_000 - 613_313, (float) $bank->fresh()->current_balance, 0.01);
     }
 
-    public function test_transfer_untuk_nota_yang_ditahan_belum_dipotong_atau_sudah_dibayar(): void
+    public function test_transfer_untuk_nota_di_atas_plafon_belum_dipotong_atau_sudah_dibayar(): void
     {
         $bank    = $this->account('Bank Tes', PaymentAccount::TYPE_BANK, 'PT');
         $vendor  = 'WARSONO' . Str::upper(Str::random(4));
@@ -324,19 +322,11 @@ class KasKecilNotaTest extends TestCase
         $this->assertEqualsWithDelta(10_000_000 - 4_113_313, (float) $bank->fresh()->current_balance, 0.01);
         $this->assertSame('exact_match', app(RealisasiService::class)->evaluateStatus($advance->fresh())['status']);
 
-        // Melewati plafon: ditolak sampai disetujui, lalu masuk ke bank.
-        $batch  = $this->batch($advance, 1_213_313, ['name' => "Rangka {$vendor}"]);
-        $over   = $this->row(1_213_313, "TRSF E-BANKING DB RANGKA {$vendor}");
-        $target = ['type' => 'nota', 'id' => $batch->items()->sole()->id, 'advance_id' => $advance->id, 'amount' => 1_213_313, 'what' => 'Rangka'];
-        $record = fn () => app(MutationRecorder::class)->record($bank, $this->finance, [['row' => $over, 'targets' => [$target]]], 'tes');
-        $this->assertStringContainsString('melewati plafon', $record()['failed'][0]['reason']);
-        $this->assertFalse(BankMutation::where('fingerprint', $over['key'])->exists());
-        $this->assertNull($batch->items()->sole()->bank_account_id);
-
-        $this->actingAs($this->finance);
-        app(RealisasiService::class)->approveOverrun($advance->fresh());
+        // Melewati plafon: langsung dipotong, lalu pindah ke bank saat mutasinya dicatat.
+        $batch = $this->batch($advance, 1_213_313, ['name' => "Rangka {$vendor}"]);
         $this->assertBalance(10_000_000 - 1_213_313);
-        $this->assertSame([], $record()['failed']);
+        $target = ['type' => 'nota', 'id' => $batch->items()->sole()->id, 'advance_id' => $advance->id, 'amount' => 1_213_313, 'what' => 'Rangka'];
+        $this->assertSame([], app(MutationRecorder::class)->record($bank, $this->finance, [['row' => $this->row(1_213_313, "TRSF E-BANKING DB RANGKA {$vendor}"), 'targets' => [$target]]], 'tes')['failed']);
         $this->assertBalance(10_000_000);
         $this->assertEquals(5_326_626, $advance->fresh()->paid);
 
