@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources;
 
+use BezhanSalleh\FilamentShield\Contracts\HasShieldPermissions;
+use BezhanSalleh\FilamentShield\Support\Utils;
 use App\Filament\Resources\AssetResource\Pages;
 use App\Models\Asset;
 use Filament\Forms;
@@ -18,8 +20,14 @@ use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Get;
 
 
-class AssetResource extends Resource
+class AssetResource extends Resource implements HasShieldPermissions
 {
+    /** view_all: aset semua orang beserta ringkasan dan unduhan penyusutan. */
+    public static function getPermissionPrefixes(): array
+    {
+        return [...Utils::getGeneralResourcePermissionPrefixes(static::class), 'view_all'];
+    }
+
     protected static ?string $model = Asset::class;
 
     protected static ?string $navigationIcon = 'heroicon-o-wrench-screwdriver';
@@ -146,16 +154,18 @@ class AssetResource extends Resource
         ]);
     }
 
+    /** Tanpa izin view_all_asset hanya data milik sendiri, di daftar maupun lewat URL edit. */
+    public static function getEloquentQuery(): Builder
+    {
+        $user = auth()->user();
+
+        return parent::getEloquentQuery()->when(! $user?->can('view_all_asset'), fn (Builder $query) => $query->where('penanggung_jawab_id', $user?->id));
+    }
+
     public static function table(Table $table): Table
     {
         return $table
-        ->modifyQueryUsing(function (Builder $query) {
-            $user = auth()->user();
-            if ($user->hasRole(['Director','Finance', 'super_admin'])) {
-                return $query->with(['user']);
-            }
-            return $query->where('penanggung_jawab_id', $user->id)->with(['user']);
-        })
+        ->modifyQueryUsing(fn (Builder $query) => $query->with(['user']))
             ->columns([
                 Tables\Columns\ImageColumn::make('foto')
                     ->label('Foto')

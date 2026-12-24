@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources;
 
+use BezhanSalleh\FilamentShield\Contracts\HasShieldPermissions;
+use BezhanSalleh\FilamentShield\Support\Utils;
 use App\Filament\Resources\PurchaseRequestResource\Pages;
 use App\Helpers\ColorHelper;
 use App\Models\PurchaseRequest;
@@ -15,8 +17,14 @@ use Filament\Forms\Components\Hidden;
 use Illuminate\Database\Eloquent\Builder;
 use Filament\Notifications\Notification;
 
-class PurchaseRequestResource extends Resource
+class PurchaseRequestResource extends Resource implements HasShieldPermissions
 {
+    /** view_all: permintaan semua orang; approve: tombol Approve dan Reject. */
+    public static function getPermissionPrefixes(): array
+    {
+        return [...Utils::getGeneralResourcePermissionPrefixes(static::class), 'view_all', 'approve'];
+    }
+
     protected static ?string $model = PurchaseRequest::class;
     protected static ?string $navigationLabel = 'Purchase Request';
     protected static ?string $navigationIcon = 'heroicon-o-scissors';
@@ -90,16 +98,18 @@ class PurchaseRequestResource extends Resource
 }
 
 
+    /** Tanpa izin view_all_purchase::request hanya data milik sendiri, di daftar maupun lewat URL edit. */
+    public static function getEloquentQuery(): Builder
+    {
+        $user = auth()->user();
+
+        return parent::getEloquentQuery()->when(! $user?->can('view_all_purchase::request'), fn (Builder $query) => $query->where('requested_by', $user?->id));
+    }
+
     public static function table(Table $table): Table
     {
         return $table
-        ->modifyQueryUsing(function (Builder $query) {
-            $user = auth()->user();
-            if ($user->hasRole(['Director','Finance', 'super_admin'])) {
-                return $query->with(['user']);
-            }
-            return $query->where('requested_by', $user->id)->with(['user']);
-        })
+        ->modifyQueryUsing(fn (Builder $query) => $query->with(['user']))
         
             ->columns([
                 Tables\Columns\TextColumn::make('item_name')
@@ -162,7 +172,7 @@ class PurchaseRequestResource extends Resource
                 ->requiresConfirmation()
                 ->color('success')
                 ->icon('heroicon-o-check-circle')
-                ->hidden(fn ($record) => !auth()->check() || !auth()->user()->hasRole(['Finance', 'super_admin']) || $record->status !== 'pending'),
+                ->hidden(fn ($record) => ! auth()->user()?->can('approve_purchase::request') || $record->status !== 'pending'),
 
             Tables\Actions\Action::make('reject')
                 ->label('Reject')
@@ -187,7 +197,7 @@ class PurchaseRequestResource extends Resource
                 ->requiresConfirmation()
                 ->color('danger')
                 ->icon('heroicon-o-x-circle')
-                ->hidden(fn ($record) => !auth()->check() || !auth()->user()->hasRole(['Finance', 'super_admin']) || $record->status !== 'pending'),
+                ->hidden(fn ($record) => ! auth()->user()?->can('approve_purchase::request') || $record->status !== 'pending'),
 
 
 

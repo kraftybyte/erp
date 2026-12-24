@@ -83,10 +83,10 @@ class InvoiceSearchTest extends TestCase
     private function invoice(array $attributes): Invoice
     {
         return Invoice::create($attributes + [
-            'uuid'            => 'TES/' . Str::upper(Str::random(8)),
+            'uuid'            => 'TES/' . random_int(10_000_000, 99_999_999),
             'user_id'         => $this->user->id,
             'type'            => 'sale',
-            'nama_perusahaan' => 'PT Cari ' . Str::upper(Str::random(6)),
+            'nama_perusahaan' => 'PT Cari ' . random_int(100_000, 999_999),
             'date'            => now(),
             'due_date'        => now()->addWeek(),
             'paid'            => 0,

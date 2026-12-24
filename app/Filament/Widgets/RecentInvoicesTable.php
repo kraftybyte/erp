@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget as BaseWidget;
@@ -9,16 +10,13 @@ use App\Models\Invoice;
 
 class RecentInvoicesTable extends BaseWidget
 {
+    use HasWidgetShield;
+
     
     
      protected int|string|array $columnSpan = 'full';
 
     
-
-        public static function canView(): bool
-    {
-        return true;
-    }
 
 
     public function table(Table $table): Table

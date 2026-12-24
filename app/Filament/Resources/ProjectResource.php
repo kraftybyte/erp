@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources;
 
+use BezhanSalleh\FilamentShield\Contracts\HasShieldPermissions;
+use BezhanSalleh\FilamentShield\Support\Utils;
 use App\Filament\Resources\ProjectResource\Pages;
 use App\Filament\Resources\ProjectResource\Pages\PackingSlip;
 use App\Helpers\ColorHelper;
@@ -22,8 +24,14 @@ use Carbon\Carbon;
 
 
 
-class ProjectResource extends Resource
+class ProjectResource extends Resource implements HasShieldPermissions
 {
+    /** view_profit: angka laba, uang masuk, dan biaya project. */
+    public static function getPermissionPrefixes(): array
+    {
+        return [...Utils::getGeneralResourcePermissionPrefixes(static::class), 'view_profit'];
+    }
+
     protected static ?string $navigationIcon = 'heroicon-o-rocket-launch';
 
     public static function getNavigationLabel(): string

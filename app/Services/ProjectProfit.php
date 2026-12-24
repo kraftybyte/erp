@@ -29,16 +29,13 @@ use Illuminate\Support\Collection;
  */
 class ProjectProfit
 {
-    /** Yang boleh melihat angka keuangan project. */
-    public const ROLES = ['Director', 'Finance', 'super_admin'];
-
     private const EXPENSE_PENDING = ['Pending', 'Disetujui'];
 
     public function __construct(private FinanceOverview $finance) {}
 
     public static function visibleTo(?User $user): bool
     {
-        return (bool) $user?->hasRole(self::ROLES);
+        return (bool) $user?->can('view_profit_project');
     }
 
     /**

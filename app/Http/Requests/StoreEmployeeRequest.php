@@ -9,7 +9,7 @@ class StoreEmployeeRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return auth()->check() && auth()->user()->hasRole(['Director', 'HR', 'super_admin']);
+        return (bool) auth()->user()?->can('create_user');
     }
 
     public function rules(): array

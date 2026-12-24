@@ -86,7 +86,7 @@ class ActionPermissionTest extends TestCase
         $task  = Task::create(['nama_task' => 'Task orang lain', 'status' => 'process', 'mulai_task' => today(), 'selesai_task' => today()->addDay(), 'proritas' => 'High']);
         $task->users()->attach($owner);
 
-        $this->actingAs($this->userWith([]));
+        $this->actingAs($this->userWith(['widget_TaskTodayWidget']));
 
         Livewire::test(TaskTodayWidget::class)
             ->call('openDoneModal', $task->id)

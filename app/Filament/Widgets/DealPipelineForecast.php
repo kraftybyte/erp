@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\Deal;
 use App\Models\Quotation;
 use Filament\Widgets\StatsOverviewWidget\Card;
@@ -9,13 +10,10 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class DealPipelineForecast extends BaseWidget
 {
+    use HasWidgetShield;
+
     protected ?string $heading = 'Deal Pipeline Forecast';
     protected int|string|array $columnSpan = 2;
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getCards(): array
     {

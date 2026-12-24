@@ -52,6 +52,8 @@ protected static function boot() {
 Setiap halaman/resource ERP aksesnya lewat izin Shield (Settings → Roles), bukan nama peran di kode:
 - Resource: policy di `app/Policies/{Model}Policy.php` yang memeriksa `$user->can('view_any_{entity}')` dst. (entity = nama resource, mis. `bank::mutation`).
 - Page: `use HasPageShield;` (izin `page_{NamaClass}`).
+- Widget: `use HasWidgetShield;` (izin `widget_{NamaClass}`).
+- Cakupan data dan tombol: izin tambahan lewat `getPermissionPrefixes()` (`view_all_{entity}` = data semua orang, `approve_{entity}`, `view_profit_project`), batasi di `getEloquentQuery()` supaya URL edit ikut tertutup. Dijaga `ShieldCoverageTest`.
 - Halaman baru atau yang dipindah ke Shield: sertakan migrasi yang membuat izinnya dan memberikannya ke peran yang memang perlu akses (contoh: `2026_11_11_110000_link_pages_to_shield_permissions.php`), supaya tidak ada yang terkunci setelah deploy. super_admin selalu lolos lewat gate Shield.
 
 ### Navigation Groups

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use App\Models\Invoice;
 use App\Models\Expense;
 use Carbon\Carbon;
@@ -10,13 +11,10 @@ use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 
 class RevenueAnalytics extends BaseWidget
 {
+    use HasWidgetShield;
+
     protected ?string $heading = 'Revenue Analytics';
     protected int|string|array $columnSpan = 2;
-
-    public static function canView(): bool
-    {
-        return true;
-    }
 
     protected function getCards(): array
     {

@@ -41,6 +41,7 @@ class TaskResource extends Resource implements HasShieldPermissions
         return [
             'view',
             'view_any',
+            'view_all',
             'create',
             'update',
             'delete',
@@ -172,18 +173,18 @@ class TaskResource extends Resource implements HasShieldPermissions
         ]);
     }
 
+    /** Tanpa izin view_all_task hanya data milik sendiri, di daftar maupun lewat URL edit. */
+    public static function getEloquentQuery(): Builder
+    {
+        $user = auth()->user();
+
+        return parent::getEloquentQuery()->when(! $user?->can('view_all_task'), fn (Builder $query) => $query->whereHas('users', fn (Builder $q) => $q->where('users.id', $user?->id)));
+    }
+
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(function (Builder $query) {
-                $user = auth()->user();
-                if ($user->hasRole(['Director', 'Finance', 'super_admin'])) {
-                    return $query->with(['project', 'users']);
-                }
-                return $query->whereHas('users', function (Builder $q) use ($user) {
-                    $q->where('users.id', $user->id);
-                })->with(['project', 'users']);
-            })
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['project', 'users']))
             ->columns([
                 Tables\Columns\TextColumn::make('nama_task')
                     ->searchable()

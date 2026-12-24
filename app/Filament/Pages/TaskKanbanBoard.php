@@ -105,7 +105,7 @@ class TaskKanbanBoard extends KanbanBoard
         /** @var User|null $user */
         $user = Auth::user();
 
-        if ($user?->hasRole(['super_admin', 'Director'])) {
+        if ($user?->can('view_all_task')) {
             return Task::query();
         }
 
@@ -124,7 +124,7 @@ class TaskKanbanBoard extends KanbanBoard
             Action::make('new_task')
                 ->label('Tambah Task')
                 ->icon('heroicon-o-plus-circle')
-                ->authorize(fn () => $currentUser?->hasAnyRole(['Head', 'Director', 'super_admin']))
+                ->authorize(fn () => $currentUser?->can('create_task'))
                 ->form($this->getCreateFormSchema())
                 ->action(function (array $data) use ($currentUser) {
 

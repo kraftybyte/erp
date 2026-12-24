@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources;
 
+use BezhanSalleh\FilamentShield\Contracts\HasShieldPermissions;
+use BezhanSalleh\FilamentShield\Support\Utils;
 use App\Filament\Resources\AbsenceResource\Pages;
 use App\Helpers\ColorHelper;
 use App\Models\Absence;
@@ -23,8 +25,14 @@ use Filament\Tables\Table;
 use Filament\Notifications\Notification;
 use Illuminate\Database\Eloquent\Builder;
 
-class AbsenceResource extends Resource
+class AbsenceResource extends Resource implements HasShieldPermissions
 {
+    /** approve: melihat dan menyetujui absensi semua orang. */
+    public static function getPermissionPrefixes(): array
+    {
+        return [...Utils::getGeneralResourcePermissionPrefixes(static::class), 'approve'];
+    }
+
     protected static ?string $model = Absence::class;
     protected static ?string $navigationIcon = 'heroicon-o-clock';
 
@@ -105,7 +113,7 @@ class AbsenceResource extends Resource
                             !empty($record->rejection_reason)
                         ),
                 ])->visible(fn () =>
-                    auth()->user()->hasRole(['Head', 'Director', 'Finance', 'super_admin'])
+                    auth()->user()->can('approve_absence')
                 ),
         ]);
     }
@@ -164,16 +172,18 @@ class AbsenceResource extends Resource
     /* =========================================================
      * TABLE
      * ========================================================= */
+    /** Tanpa izin approve_absence hanya data milik sendiri, di daftar maupun lewat URL edit. */
+    public static function getEloquentQuery(): Builder
+    {
+        $user = auth()->user();
+
+        return parent::getEloquentQuery()->when(! $user?->can('approve_absence'), fn (Builder $query) => $query->where('user_id', $user?->id));
+    }
+
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(function (Builder $query) {
-                $user = auth()->user();
-                if (!$user->hasRole(['Director', 'Finance', 'Head', 'super_admin'])) {
-                    return $query->where('user_id', $user->id)->with(['user', 'approvedBy']);
-                }
-                return $query->with(['user', 'approvedBy']);
-            })
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['user', 'approvedBy']))
             ->defaultSort('created_at', 'desc')
             ->columns([
                 TextColumn::make('user.fullName')
@@ -295,7 +305,7 @@ class AbsenceResource extends Resource
                     })
                     ->visible(fn ($record) =>
                         $record->approval_status === 'pending' &&
-                        auth()->user()->hasRole(['Head', 'Director', 'Finance', 'super_admin'])
+                        auth()->user()->can('approve_absence')
                     ),
 
                 // ACTION: Reject dengan alasan
@@ -321,7 +331,7 @@ class AbsenceResource extends Resource
                     })
                     ->visible(fn ($record) =>
                         $record->approval_status === 'pending' &&
-                        auth()->user()->hasRole(['Head', 'Director', 'Finance', 'super_admin'])
+                        auth()->user()->can('approve_absence')
                     ),
 
                 // ACTION: Isi Laporan WFA
