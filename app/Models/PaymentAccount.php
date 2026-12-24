@@ -12,8 +12,14 @@ class PaymentAccount extends Model
 
     protected $table = 'payment_accounts';
 
+    public const TYPE_BANK = 'bank';
+
+    // Petty cash di tangan satu pemegang (account_holder): diisi transfer petty cash, dipakai untuk nota.
+    public const TYPE_KAS_KECIL = 'kas_kecil';
+
     protected $fillable = [
         'name',
+        'type',
         'bank_name',
         'account_number',
         'account_holder',
@@ -113,7 +119,7 @@ class PaymentAccount extends Model
      */
     public static function forStatement(?string $number): ?self
     {
-        $accounts = self::active()->orderBy('name')->get();
+        $accounts = self::active()->notKasKecil()->orderBy('name')->get();
         $digits   = preg_replace('/\D/', '', (string) $number);
 
         if ($digits === '') {
@@ -141,6 +147,22 @@ class PaymentAccount extends Model
     public function scopeActive($query)
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeKasKecil($query)
+    {
+        return $query->where('type', self::TYPE_KAS_KECIL);
+    }
+
+    /** Rekening bank/kas biasa: yang punya mutasi bank. */
+    public function scopeNotKasKecil($query)
+    {
+        return $query->where(fn ($query) => $query->whereNull('type')->orWhere('type', '!=', self::TYPE_KAS_KECIL));
+    }
+
+    public function isKasKecil(): bool
+    {
+        return $this->type === self::TYPE_KAS_KECIL;
     }
 
     public function scopeInactive($query)

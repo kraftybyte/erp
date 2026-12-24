@@ -541,6 +541,85 @@ class BankStatementTest extends TestCase
         $this->assertEqualsWithDelta($november['received'] - $november['expense'] - $november['nota'], $november['difference'], 1);
     }
 
+    /**
+     * Kas Kecil per pemegang: transfer petty cash pindah dari rekening bank ke
+     * Kas Kecil yang namanya ada di berita transfer (tanpa nama: dipilih
+     * sendiri). Pindah uang bukan pemasukan/pengeluaran; yang dibayar dari Kas
+     * Kecil yang dihitung keluar. Petty cash lama dimasukkan lewat tombol.
+     */
+    public function test_petty_cash_pindah_ke_kas_kecil_pemegangnya(): void
+    {
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        $finance = $this->user('super_admin');
+        $this->actingAs($finance);
+        $box     = fn (string $holder) => PaymentAccount::create(['name' => "Kas Kecil {$holder}", 'type' => PaymentAccount::TYPE_KAS_KECIL, 'account_holder' => $holder, 'initial_balance' => 0, 'is_active' => true]);
+        $slamet  = $box('Slamet Raharjo');
+        $andi    = $box('Andi Wijaya');
+        // Dicatat sebelum Kas Kecil ada.
+        $legacy  = Transaction::create(['payment_account_id' => $this->account->id, 'type' => 'out', 'category' => 'petty_cash', 'reference_type' => 'bank_mutation', 'amount' => 750_000, 'transaction_date' => '2026-11-01', 'description' => 'Petty cash: lama']);
+
+        $rows = [
+            $this->row('out', 2_000_313, 'TRSF E-BANKING DB 0311/FTSCY/WS95051  2000313.00  PETTY CASH  SLAMET RAHARJO'),
+            $this->row('out', 500_000, 'TRSF E-BANKING DB 0311/FTSCY/WS95051  500000.00  PETTY CASH OPERASIONAL'),
+        ];
+        $results = $this->match($rows);
+        $boxOf   = fn (array $candidate) => $candidate['targets'][0]['kas_kecil_id'] ?? null;
+
+        $this->assertSame(['sure', 'review'], array_column($results, 'status'));
+        $this->assertSame($slamet->id, $boxOf($results[0]['candidates'][0]), 'Nama pemegang di berita transfer.');
+        $this->assertNull($results[1]['pick'], 'Tanpa nama pemegang: dipilih sendiri.');
+        $toAndi = collect($results[1]['candidates'])->first(fn (array $candidate) => $boxOf($candidate) === $andi->id);
+        $this->assertNotNull($toAndi);
+        $this->assertNotContains($slamet->id, PaymentAccount::active()->notKasKecil()->pluck('id'), 'Kas Kecil tidak dipilih untuk mutasi bank.');
+
+        $outcome = app(MutationRecorder::class)->record($this->account, $finance, [
+            ['row' => $rows[0], 'targets' => $results[0]['candidates'][0]['targets']],
+            ['row' => $rows[1], 'targets' => $toAndi['targets']],
+        ], 'unggahan-tes');
+
+        $this->assertSame([], $outcome['failed']);
+        $this->assertEquals(-(750_000 + 2_000_313 + 500_000), $this->account->fresh()->current_balance);
+        $this->assertEquals([2_000_313, 500_000], [$slamet->fresh()->current_balance, $andi->fresh()->current_balance]);
+
+        // Expense dibayar dari Kas Kecil: itu yang dihitung keluar.
+        $expense = Expense::create(['user_id' => $finance->id, 'submission_date' => '2026-11-04', 'category' => 'Operasional Kantor', 'keterangan_expense' => 'Galon', 'amount' => 300_000, 'paid' => 0, 'status' => 'Disetujui']);
+        app(\App\Services\Payout::class)->expense($expense, 300_000, $slamet, $finance, [], \Illuminate\Support\Carbon::parse('2026-11-04'));
+
+        $november = \App\Services\ReportPeriod::between(\Illuminate\Support\Carbon::parse('2026-11-01'), \Illuminate\Support\Carbon::parse('2026-11-30'));
+        $ours     = [$this->account->id, $slamet->id, $andi->id];
+        $bankOut  = \App\Services\MoneyFlow::bankOutLines($november)->filter(fn (array $line) => in_array($line['date'], ['2026-11-01', '2026-11-03', '2026-11-04'], true));
+        $this->assertContains(['Dari Kas Kecil', 300_000.0], $bankOut->map(fn (array $line) => [$line['label'], $line['amount']])->all());
+        $this->assertFalse($bankOut->contains(fn (array $line) => in_array($line['amount'], [2_000_313.0, 500_000.0], true)), 'Pindah ke Kas Kecil bukan uang keluar.');
+        $this->assertSame(0, Transaction::external()->whereIn('payment_account_id', $ours)->whereIn('amount', [2_000_313, 500_000])->count());
+
+        // Petty cash lama: dipilih lewat tombol di halaman Kas Kecil.
+        $this->assertTrue(\App\Services\KasKecil::unclaimed()->whereKey($legacy->id)->exists());
+        \Livewire\Livewire::test(\App\Filament\Resources\PaymentAccountResource\Pages\ViewPaymentAccount::class, ['record' => $andi->getRouteKey()])
+            ->assertActionVisible('claimPettyCash')
+            ->callAction('claimPettyCash', data: ['ids' => [$legacy->id]])
+            ->assertHasNoActionErrors();
+        $this->assertEquals(500_000 + 750_000, $andi->fresh()->current_balance);
+        $this->assertFalse(\App\Services\KasKecil::unclaimed()->whereKey($legacy->id)->exists());
+        \Livewire\Livewire::test(\App\Filament\Resources\PaymentAccountResource\Pages\ViewPaymentAccount::class, ['record' => $this->account->getRouteKey()])
+            ->assertActionHidden('claimPettyCash');
+
+        // Saldo Kas Kecil akhir November di tabel Cocokkan per bulan.
+        $page            = app(\App\Filament\Pages\AnalyticsDashboard::class);
+        $page->dateRange = 'custom';
+        $page->dateFrom  = '2026-11-01';
+        $page->dateTo    = '2026-11-30';
+        $row             = $page->getSpendingReport()['trend']->firstWhere('key', '2026-11');
+        $others          = (float) PaymentAccount::kasKecil()->whereNotIn('id', [$slamet->id, $andi->id])->get()->sum(fn ($account) => $account->getAvailableBalance());
+        $this->assertEqualsWithDelta(2_000_313 + 500_000 + 750_000 - 300_000 + $others, $row['kas_kecil'], 1);
+
+        // Form: Kas Kecil wajib punya pemegang.
+        $create = \Livewire\Livewire::test(\App\Filament\Resources\PaymentAccountResource\Pages\CreatePaymentAccount::class)
+            ->fillForm(['name' => 'Kas Kecil Rina', 'type' => PaymentAccount::TYPE_KAS_KECIL, 'initial_balance' => 0]);
+        $create->call('create')->assertHasFormErrors(['account_holder' => 'required']);
+        $create->fillForm(['account_holder' => 'Rina'])->call('create')->assertHasNoFormErrors();
+        $this->assertSame(['kas_kecil', 'Rina'], PaymentAccount::where('name', 'Kas Kecil Rina')->get(['type', 'account_holder'])->map(fn ($a) => [$a->type, $a->account_holder])->sole());
+    }
+
     public function test_biaya_dan_bunga_bank_dilewati_tapi_nama_orang_tidak(): void
     {
         $results = $this->match([

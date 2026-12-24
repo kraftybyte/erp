@@ -113,7 +113,10 @@
             <div class="card-header"><h3><x-heroicon-o-calendar class="stat-icon" /> Cocokkan per bulan</h3></div>
             <div class="card-body" style="padding:0;">
                 @if(count($report['trend']))
-                    @php $openKey = $report['recon']['key'] ?? null; @endphp
+                    @php
+                        $openKey = $report['recon']['key'] ?? null;
+                        $hasBox  = $report['trend']->first()['kas_kecil'] !== null;
+                    @endphp
                     <div class="table-wrapper">
                         <table class="data-table sr-table">
                             <thead>
@@ -124,6 +127,7 @@
                                     <th class="num">Nota</th>
                                     <th class="num">Belum ada nota</th>
                                     <th class="num sr-hide-sm">Mutasi tanpa bukti</th>
+                                    @if($hasBox)<th class="num sr-hide-sm">Saldo Kas Kecil</th>@endif
                                 </tr>
                             </thead>
                             <tbody>
@@ -146,6 +150,7 @@
                                             @endif
                                         </td>
                                         <td class="num sr-hide-sm">{{ $month['unproven'] ? $month['unproven'] . ' · ' . $short($month['unproven_amount']) : '–' }}</td>
+                                        @if($hasBox)<td class="num sr-hide-sm">{{ ($month['kas_kecil'] < 0 ? '-' : '') . $short($month['kas_kecil']) }}</td>@endif
                                     </tr>
                                 @endforeach
                             </tbody>
@@ -198,7 +203,7 @@
                         </div>
                     @endif
 
-                    <p class="sr-sub" style="padding:.75rem 1rem;">Keluar rekening: semua uang keluar yang tercatat di rekening ERP menurut tanggal transfer (bayar advance, expense, gaji, petty cash). Nota: expense dan struk realisasi menurut tanggal struk. Belum ada nota: uangnya sudah keluar tapi notanya belum masuk; "nota lebih" biasanya karena uangnya dibayar di bulan sebelumnya. Klik bulan untuk rinciannya.</p>
+                    <p class="sr-sub" style="padding:.75rem 1rem;">Keluar rekening: semua uang keluar yang tercatat di rekening ERP menurut tanggal transfer (bayar advance, expense, gaji, petty cash, dan yang dibayar dari Kas Kecil); petty cash yang pindah ke Kas Kecil tidak dihitung keluar. Nota: expense dan struk realisasi menurut tanggal struk. Belum ada nota: uangnya sudah keluar tapi notanya belum masuk; "nota lebih" biasanya karena uangnya dibayar di bulan sebelumnya. Klik bulan untuk rinciannya.</p>
                 @else
                     <p class="sr-empty" style="padding:1rem;">Belum ada uang masuk atau keluar.</p>
                 @endif

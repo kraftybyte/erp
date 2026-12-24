@@ -30,7 +30,7 @@ use Illuminate\Support\Str;
  * InvoicePayment, expense/advance lewat Payout (jalur yang sama dengan ERP),
  * dengan tanggal transaksi = tanggal mutasi. Gaji/lembur/fee freelance
  * menjadi expense baru yang langsung dibayar; petty cash menjadi uang keluar
- * rekening; nota advance hanya dikaitkan (tanpa transaksi). Pembayaran yang sudah dicatat
+ * rekening, atau pindah ke Kas Kecil pemegangnya bila ada; nota advance hanya dikaitkan (tanpa transaksi). Pembayaran yang sudah dicatat
  * manual di ERP tidak dicatat lagi, tetapi dikaitkan ke mutasinya dan
  * tanggalnya disamakan dengan tanggal bank.
  *
@@ -248,6 +248,11 @@ class MutationRecorder
         ]);
 
         $account->syncBalanceFromTransactions();
+
+        // Petty cash ke Kas Kecil pemegangnya: uangnya pindah, bukan keluar.
+        if ($target['type'] === 'petty_cash' && ($box = PaymentAccount::kasKecil()->find($target['kas_kecil_id'] ?? null))) {
+            \App\Services\KasKecil::receive($box, $transaction, $by);
+        }
 
         return $transaction->id;
     }

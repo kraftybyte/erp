@@ -18,14 +18,15 @@ class MoneyFlow
 {
     /**
      * Uang masuk per tanggal bayar pada rentang itu: transaksi masuk rekening
-     * (pembayaran klien, setoran, bunga), kecuali sisa advance yang dikembalikan:
-     * uang keluar dihitung dari nota, jadi sisa advance bukan pemasukan.
+     * (pembayaran klien, setoran, bunga), kecuali sisa advance yang dikembalikan
+     * (uang keluar dihitung dari nota, jadi sisa advance bukan pemasukan) dan
+     * petty cash yang pindah ke Kas Kecil.
      *
      * @return Collection<int, array{date: ?string, amount: float, client: bool}>
      */
     public static function inLines(ReportPeriod $range): Collection
     {
-        return $range->apply(Transaction::query(), 'transaction_date')
+        return $range->apply(Transaction::query()->external(), 'transaction_date')
             ->where('type', 'in')
             ->where(fn ($query) => $query->whereNull('reference_type')->orWhere('reference_type', '!=', 'advance_return'))
             ->get(['transaction_date', 'amount', 'reference_type'])
@@ -83,23 +84,27 @@ class MoneyFlow
     }
 
     /**
-     * Semua uang keluar yang tercatat di rekening ERP pada rentang itu, menurut
-     * tanggal transaksi, dengan label jenisnya. Dibanding nota (outLines) per
-     * bulan supaya terlihat uang yang sudah keluar tapi notanya belum masuk.
+     * Semua uang keluar yang tercatat di rekening ERP (termasuk Kas Kecil) pada
+     * rentang itu, menurut tanggal transaksi, dengan label jenisnya. Petty cash
+     * yang pindah ke Kas Kecil tidak ikut: yang dihitung pemakaiannya dari Kas
+     * Kecil. Dibanding nota (outLines) per bulan supaya terlihat uang yang sudah
+     * keluar tapi notanya belum masuk.
      *
      * @return Collection<int, array{date: ?string, amount: float, label: string, advance_id: ?int}>
      */
     public static function bankOutLines(ReportPeriod $range): Collection
     {
         $categories = Transaction::getCategories();
+        $boxes      = \App\Models\PaymentAccount::kasKecil()->pluck('id')->flip();
 
-        return $range->apply(Transaction::query(), 'transaction_date')
+        return $range->apply(Transaction::query()->external(), 'transaction_date')
             ->where('type', Transaction::TYPE_OUT)
-            ->get(['transaction_date', 'amount', 'reference_type', 'reference_id', 'category'])
+            ->get(['payment_account_id', 'transaction_date', 'amount', 'reference_type', 'reference_id', 'category'])
             ->map(fn (Transaction $transaction) => [
                 'date'       => $transaction->transaction_date?->toDateString(),
                 'amount'     => (float) $transaction->amount,
                 'label'      => match (true) {
+                    isset($boxes[$transaction->payment_account_id])                 => 'Dari Kas Kecil',
                     $transaction->reference_type === Transaction::REFERENCE_ADVANCE => 'Bayar advance',
                     $transaction->reference_type === Transaction::REFERENCE_EXPENSE => 'Bayar expense & gaji',
                     $transaction->category === 'petty_cash'                         => 'Petty cash',

@@ -1189,10 +1189,13 @@ class MutationMatcher
     private function outgoing(array $row, Collection $payees): array
     {
         $payeeResult = $this->classify($this->payoutCandidates($row, $payees));
-        $kind        = $this->spendingKind($row);
+        $kinds       = $this->spendingKind($row);
 
-        if ($kind !== null) {
-            return $this->result('sure', 0, [$kind, ...$payeeResult['candidates']]);
+        // Petty cash dengan beberapa Kas Kecil tanpa nama pemegang di berita: dipilih sendiri.
+        if ($kinds !== null) {
+            return $kinds[0]['identity']
+                ? $this->result('sure', 0, [...$kinds, ...$payeeResult['candidates']])
+                : $this->result('review', null, [...$kinds, ...$payeeResult['candidates']]);
         }
 
         if ($payeeResult['status'] !== 'none') {
@@ -1209,7 +1212,11 @@ class MutationMatcher
     }
 
     /**
-     * Gaji/lembur/fee freelance (expense baru) atau petty cash dari berita transfer.
+     * Gaji/lembur/fee freelance (expense baru) atau petty cash dari berita
+     * transfer. Petty cash: satu pilihan per Kas Kecil (pemegang yang namanya
+     * ada di berita lebih dulu), atau uang keluar biasa bila belum ada Kas Kecil.
+     *
+     * @return array<int, array>|null
      */
     private function spendingKind(array $row): ?array
     {
@@ -1218,6 +1225,21 @@ class MutationMatcher
         $who  = $bca['sender'] !== '' ? $bca['sender'] : '';
 
         if (preg_match(self::PETTY_CASH, $text)) {
+            $boxes = \App\Services\KasKecil::forTransfer($row['description']);
+            $sure  = $boxes->count() === 1 || $boxes->where('named', true)->count() === 1;
+
+            if ($boxes->isNotEmpty()) {
+                return $boxes->map(fn (array $box) => [
+                    'targets'    => [['type' => 'petty_cash', 'amount' => round($row['amount'], 2), 'kas_kecil_id' => $box['account']->id, 'what' => $what = "Petty cash → {$box['account']->name}"]],
+                    'label'      => $what,
+                    'note'       => 'pindah ke Kas Kecil (bukan uang keluar); nota yang dibayar dari Kas Kecil yang dihitung pengeluaran',
+                    'identity'   => $sure,
+                    'days'       => null,
+                    'confidence' => $box['named'] || $boxes->count() === 1 ? 100 : 60,
+                    'reasons'    => ['✓ berita transfer: petty cash', ...($box['named'] ? ['✓ nama pemegang di berita transfer'] : [])],
+                ])->all();
+            }
+
             $what   = 'Petty cash' . ($who !== '' ? " · {$who}" : '');
             $target = ['type' => 'petty_cash', 'amount' => round($row['amount'], 2), 'what' => $what];
             $reason = '✓ berita transfer: petty cash';
@@ -1234,7 +1256,7 @@ class MutationMatcher
             $reason      = '✓ berita transfer: ' . mb_strtolower($category);
         }
 
-        return [
+        return [[
             'targets'    => [$target],
             'label'      => $what,
             'note'       => $target['type'] === 'petty_cash' ? 'uang keluar petty cash, dibandingkan dengan pemakaiannya tiap bulan' : 'dicatat sebagai expense yang sudah dibayar',
@@ -1242,7 +1264,7 @@ class MutationMatcher
             'days'       => null,
             'confidence' => 100,
             'reasons'    => [$reason],
-        ];
+        ]];
     }
 
     /**
