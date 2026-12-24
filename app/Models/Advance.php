@@ -148,11 +148,11 @@ class Advance extends Model
 
     /**
      * Nota boleh melebihi nominal advance: sudah disetujui, atau nota langsung
-     * memotong rekening sehingga plafon hanya acuan, bukan batas.
+     * memotong rekening sehingga plafon (atau yang dibayar di depan) hanya acuan.
      */
     public function overrunCleared(): bool
     {
-        return $this->overrun_approved_by !== null || ($this->paysParallel() && \App\Services\KasKecil::enabled());
+        return $this->overrun_approved_by !== null || ($this->paysParallel() ? \App\Services\KasKecil::enabled() : \App\Services\KasKecil::bankAccount() !== null);
     }
 
     public function paysParallel(): bool

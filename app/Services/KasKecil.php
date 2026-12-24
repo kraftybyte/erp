@@ -200,16 +200,20 @@ class KasKecil
     {
         DB::transaction(function () use ($advance, $release) {
             $fresh   = Advance::withTrashed()->lockForUpdate()->find($advance->getKey());
+            $bank    = self::bankAccount();
             $batches = DB::table('realisasi_batches')->where('advance_id', $advance->getKey())->select('id');
             $cut     = Transaction::where('reference_type', Transaction::REFERENCE_NOTA)
                 ->whereIn('reference_id', DB::table('realisasi_items')->whereIn('realisasi_id', $batches)->select('id'))
                 ->get()->keyBy('reference_id')->toBase(); // toBase: except() koleksi Eloquent memakai id model, bukan kuncinya
 
-            $items = ! $fresh || $release || $fresh->trashed() || $fresh->status === Advance::STATUS_DITOLAK || ! $fresh->paysParallel()
+            $items = ! $fresh || $release || $fresh->trashed() || $fresh->status === Advance::STATUS_DITOLAK
                 ? collect()
                 : RealisasiItem::with('realizasi')
                     ->whereHas('realizasi', fn ($query) => $query->where('advance_id', $fresh->id))
-                    ->where(fn ($query) => $query->whereNotNull('bank_account_id')->orWhereHas('realizasi', fn ($batch) => $batch->whereNotNull('kas_kecil_id')))
+                    ->when($fresh->paysParallel(), fn ($query) => $query
+                        ->where(fn ($query) => $query->whereNotNull('bank_account_id')->orWhereHas('realizasi', fn ($batch) => $batch->whereNotNull('kas_kecil_id'))))
+                    // Dibayar di depan: hanya kelebihannya yang dipotong, dan hanya dari rekening bank di setting.
+                    ->when(! $fresh->paysParallel() && ! $bank, fn ($query) => $query->whereIn('id', $cut->keys()))
                     ->orderBy('id')->get();
 
             if (! $fresh || ($items->isEmpty() && $cut->isEmpty())) {
@@ -217,18 +221,8 @@ class KasKecil
             }
 
             $other = round((float) $fresh->paid - (float) $cut->sum('amount'), 2);
-            $room  = min(AdvanceParallel::cap($fresh), $fresh->realizedTotal()) - $other;
-            $kept  = collect();
-
-            foreach ($items->sortBy(fn (RealisasiItem $item) => isset($cut[$item->id]) ? 0 : 1) as $item) {
-                $amount = (float) $item->subtotal;
-                $before = $cut->get($item->id)?->amount;
-
-                if ($amount > 0 && (($before !== null && $amount <= (float) $before) || $amount < $room + RealisasiService::EXACT_MATCH_TOLERANCE)) {
-                    $kept->push($item);
-                    $room -= $amount;
-                }
-            }
+            $take  = self::shares($fresh, $items, $cut, $other);
+            $kept  = $items->filter(fn (RealisasiItem $item) => ($take[$item->id] ?? 0) > 0);
 
             $accounts = $cut->pluck('payment_account_id');
 
@@ -242,8 +236,8 @@ class KasKecil
                 ]);
 
                 $transaction->fill([
-                    'payment_account_id' => $item->bank_account_id ?? $item->realizasi->kas_kecil_id,
-                    'amount'             => $item->subtotal,
+                    'payment_account_id' => $item->bank_account_id ?? $item->realizasi->kas_kecil_id ?? $transaction->payment_account_id ?? $bank->id,
+                    'amount'             => $take[$item->id],
                     'transaction_date'   => ($item->receipt_date ?? $item->realizasi->created_at)->toDateString(),
                     'transaction_time'   => $item->receipt_date ? $item->receipt_time : null,
                     'description'        => "Nota advance #{$fresh->id}: {$item->name}",
@@ -258,7 +252,7 @@ class KasKecil
             });
             self::syncBalances($accounts);
 
-            $paid  = round($other + (float) $kept->sum('subtotal'), 2);
+            $paid  = round($other + array_sum($take), 2);
             $first = Transaction::where('type', Transaction::TYPE_OUT)
                 ->where(fn ($query) => $query
                     ->where(fn ($query) => $query->where('reference_type', Transaction::REFERENCE_ADVANCE)->where('reference_id', $fresh->id))
@@ -276,6 +270,68 @@ class KasKecil
         if (! $release) {
             $advance->refresh();
         }
+    }
+
+    /**
+     * Berapa yang dipotong per nota. Yang sudah dipotong didahulukan dan tidak
+     * ditarik; sisanya dibagikan ke nota terbaru, sebagian bila perlu, sampai
+     * semua realisasi terbayar. Setting mati: hanya nota utuh dalam plafon.
+     *
+     * @return array<int, float> [id item => nominal]
+     */
+    private static function shares(Advance $advance, Collection $items, Collection $cut, float $other): array
+    {
+        $realized = $advance->realizedTotal();
+        $upfront  = ! $advance->paysParallel();
+        $cleared  = $advance->overrunCleared();
+        // Dibayar di depan: transaksi pembayarannya bisa lebih besar dari kolom paid.
+        $covered  = $upfront
+            ? max($other, (float) Transaction::where('reference_type', Transaction::REFERENCE_ADVANCE)->where('reference_id', $advance->id)->where('type', Transaction::TYPE_OUT)->sum('amount'))
+            : $other;
+        $need     = $realized - $covered;
+        $room     = min(AdvanceParallel::cap($advance), $realized) - $covered;
+        $take     = [];
+
+        foreach ($items->filter(fn (RealisasiItem $item) => isset($cut[$item->id])) as $item) {
+            $amount = min((float) $item->subtotal, (float) $cut[$item->id]->amount);
+            $take[$item->id] = $amount = round(max($upfront ? min($amount, $need) : $amount, 0), 2);
+            $need -= $amount;
+            $room -= $amount;
+        }
+
+        foreach ($cleared ? $items->sortByDesc('id') : $items as $item) {
+            $rest = round((float) $item->subtotal - ($take[$item->id] ?? 0), 2);
+            $more = $rest < $room + RealisasiService::EXACT_MATCH_TOLERANCE ? $rest : ($cleared && $room >= RealisasiService::EXACT_MATCH_TOLERANCE ? round($room, 2) : 0);
+
+            if ($more > 0 && ($room > 0 || ! $upfront)) {
+                $take[$item->id] = round(($take[$item->id] ?? 0) + $more, 2);
+                $room -= $more;
+            }
+        }
+
+        return $take;
+    }
+
+    /**
+     * Setting baru dinyalakan: advance berjalan yang dibayar di depan dan
+     * notanya sudah melebihi pembayarannya, kelebihannya langsung dipotong.
+     */
+    public static function syncUpfront(): int
+    {
+        if (! self::bankAccount()) {
+            return 0;
+        }
+
+        return Advance::whereIn('status', AdvanceParallel::REALIZING)
+            ->where(fn (Builder $query) => $query->whereNull('pay_parallel')->orWhere('pay_parallel', false))
+            ->get()
+            ->filter(function (Advance $advance) {
+                $paid = (float) $advance->paid;
+                self::syncAdvance($advance);
+
+                return (float) $advance->paid > $paid;
+            })
+            ->count();
     }
 
     /**

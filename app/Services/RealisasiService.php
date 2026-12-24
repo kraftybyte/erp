@@ -366,8 +366,8 @@ class RealisasiService
             // Over-run
             $result['overrun'] = abs($remaining);
             $result['status'] = 'over_run';
-            $result['message'] = "Realisasi melebihi advance Rp " . number_format(abs($remaining), 0, ',', '.') . ". Butuh persetujuan Finance.";
-            $result['actions'] = ['approve_overrun'];
+            $result['message'] = "Realisasi melebihi advance Rp " . number_format(abs($remaining), 0, ',', '.') . ($advance->overrunCleared() ? '. Bisa diselesaikan.' : '. Butuh persetujuan Finance.');
+            $result['actions'] = [$advance->overrunCleared() ? 'finish' : 'approve_overrun'];
         }
 
         return $result;
@@ -605,7 +605,7 @@ class RealisasiService
         // Pas, atau kelebihan pakai yang sudah disetujui. Persetujuan lama tidak
         // berlaku lagi bila realisasi kemudian turun dan karyawan masih berutang.
         return abs($remaining) < self::EXACT_MATCH_TOLERANCE
-            || ($advance->overrun_approved_by && $remaining < 0);
+            || ($advance->overrunCleared() && $remaining < 0);
     }
 
     /**

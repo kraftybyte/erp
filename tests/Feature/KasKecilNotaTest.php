@@ -400,6 +400,51 @@ class KasKecilNotaTest extends TestCase
         $saldo(8_882_374);
     }
 
+    /** Dibayar di depan: hanya kelebihan notanya yang memotong rekening, otomatis dan sekali saja. */
+    public function test_kelebihan_nota_advance_yang_dibayar_di_depan_memotong_otomatis(): void
+    {
+        $bank  = $this->account('Bank Potong', PaymentAccount::TYPE_BANK, 'PT');
+        $other = $this->account('Bank Lain', PaymentAccount::TYPE_BANK, 'PT');
+        $saldo = fn (int $expected, ?PaymentAccount $account = null) => $this->assertEqualsWithDelta($expected, (float) ($account ?? $bank)->fresh()->current_balance, 0.01);
+
+        // Kelebihan 200 ribu sudah ada sebelum setting dinyalakan.
+        $this->setting(false);
+        $advance = $this->advance(1_000_000);
+        app(Payout::class)->advance($advance, 1_000_000, $bank, $this->finance);
+        $this->batch($advance, 600_000);
+        $second = $this->batch($advance, 600_000);
+        $saldo(9_000_000);
+
+        $this->setting(true, $bank->id);
+        KasKecil::syncUpfront();
+        KasKecil::syncUpfront();
+        $saldo(8_800_000);
+        $this->assertEquals(200_000, $this->cuts($advance)->sole()->amount);
+        $this->assertSame([1_200_000.0, 'exact_match'], [(float) $advance->fresh()->paid, app(RealisasiService::class)->evaluateStatus($advance->fresh())['status']]);
+
+        // Nota baru masuk tanpa persetujuan dan dipotong utuh; bila ternyata dari bank lain, pindah.
+        $third = $this->batch($advance, 300_313);
+        $saldo(8_499_687);
+        $target = ['type' => 'nota', 'id' => $third->items()->sole()->id, 'amount' => 300_313];
+        $this->assertSame([], app(MutationRecorder::class)->record($other, $this->finance, [['row' => $this->row(300_313, 'TRSF'), 'targets' => [$target]]], 'tes')['failed']);
+        $saldo(8_800_000);
+        $saldo(9_699_687, $other);
+
+        // Setting dimatikan: potongan yang ada tidak ditarik. Nota dihapus: kelebihannya kembali.
+        $this->setting(false);
+        KasKecil::syncAdvance($advance->fresh());
+        $saldo(8_800_000);
+        app(RealisasiService::class)->deleteBatch($second->fresh());
+        $saldo(9_000_000);
+
+        // Masih dalam yang dibayar di depan: tidak memotong apa pun.
+        $this->setting(true, $bank->id);
+        $small = $this->advance(1_000_000, ['pay_parallel' => false, 'status' => Advance::STATUS_DIBAYARKAN, 'paid' => 1_000_000]);
+        $this->batch($small, 400_000);
+        $saldo(9_000_000);
+        $this->assertSame('under_run', app(RealisasiService::class)->evaluateStatus($small->fresh())['status']);
+    }
+
     private function row(int $amount, string $description): array
     {
         return ['key' => sha1(Str::random(20)), 'date' => today()->subDays(4)->toDateString(), 'direction' => 'out', 'amount' => (float) $amount, 'description' => $description, 'balance' => null];

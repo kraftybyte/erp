@@ -156,7 +156,7 @@ class AnalyticsDashboard extends Page
         $totalLeads     = Leads::count();
         $convertedLeads = Leads::where('is_converted', true)->count();
         $overrun        = app(FinanceOverview::class)->openAdvances()
-            ->filter(fn (array $row) => $row['overrun'] > 0 && ! $row['advance']->overrun_approved_by);
+            ->filter(fn (array $row) => $row['overrun'] > 0 && ! $row['advance']->overrunCleared());
         $unproven       = \App\Models\UnprovenPayment::unresolved();
 
         return [

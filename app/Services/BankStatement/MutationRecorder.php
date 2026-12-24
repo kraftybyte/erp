@@ -206,7 +206,8 @@ class MutationRecorder
             throw new PayoutException('Nota ini sudah dikaitkan ke mutasi lain.');
         }
 
-        $transaction = KasKecil::tracks($item) ? KasKecil::notaFromBank($item, $account) : null;
+        // Kelebihan advance yang dibayar di depan juga punya potongan sendiri.
+        $transaction = KasKecil::tracks($item) || KasKecil::cuts([$item->id]) ? KasKecil::notaFromBank($item, $account) : null;
 
         return array_filter(['transaction_id' => $transaction]) + ['type' => 'nota', 'id' => $item->id, 'advance_id' => $item->realizasi?->advance_id, 'amount' => (float) $target['amount'], 'what' => (string) ($target['what'] ?? "Nota #{$item->id}")];
     }

@@ -28,7 +28,7 @@ class FinanceQueueDigest extends Command
         $verify   = Advance::where('status', Advance::STATUS_REALIZED_USER)->get();
         $ready    = $verify->filter(fn (Advance $advance) => $realisasi->isReadyToClose($advance))->count();
         $states   = $verify->map(fn (Advance $advance) => $realisasi->evaluateStatus($advance));
-        $overrun  = $verify->filter(fn (Advance $advance, int $i) => ! $advance->overrun_approved_by && $states[$i]['status'] === 'over_run')->count();
+        $overrun  = $verify->filter(fn (Advance $advance, int $i) => ! $advance->overrunCleared() && $states[$i]['status'] === 'over_run')->count();
         // Bayar paralel: realisasi yang belum dibayar ke karyawan.
         $unpaid   = $states->filter(fn (array $state) => $state['status'] === 'unpaid');
         $expenses = Expense::where('status', 'Disetujui')->get();
