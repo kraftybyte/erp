@@ -6,6 +6,7 @@ use App\Filament\Concerns\ExportsTableToExcel;
 use App\Filament\Resources\EmployeeResource;
 use App\Models\User;
 use App\Services\EmployeeExport;
+use App\Services\ReportPdfBuilder;
 use App\Services\EmployeeImport;
 use Filament\Actions;
 use Filament\Forms;
@@ -30,6 +31,7 @@ class ListEmployees extends ListRecords
     {
         return [
             // Baris yang sedang tampil; kolom gaji hanya untuk yang boleh mengelola gaji.
+            $this->pdfExportAction('Data Karyawan', fn (Builder $query, array $filters) => app(ReportPdfBuilder::class)->employees($query, $filters)),
             $this->excelExportAction('Data Karyawan', fn (Builder $query, array $filters) => app(EmployeeExport::class)->employees($query, $filters)),
             $this->importAction(),
             // Izin Shield create_user (UserPolicy), dulu hanya peran super_admin.

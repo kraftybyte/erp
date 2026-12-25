@@ -72,6 +72,7 @@ ColorHelper::absenceCategory($cat) // absence category
 ### Critical Services
 - `ContractTemplateService` - Generates contract HTML
 - `MetricsEngine` - Financial metrics calculation
+- `ReportPdfBuilder` + `ReportPdf` (`pdf/report.blade.php`) - semua export PDF berbentuk sama: angka besar, batang pembagian, batang per kelompok, tabel rincian. Export baru: susun isinya di `ReportPdfBuilder`, tombolnya `pdfExportAction()` dari `ExportsTableToExcel`
 - `KasKecil` - Petty cash per pemegang. Dengan setting `kas_kecil_nota`, nota realisasi/expense langsung memotong Kas Kecil pada tanggal struk (`syncAdvance`/`syncExpense`, transaksi `reference_type = nota`); advance hanya plafon sebagai acuan, tidak menahan nota. Mutasi bank yang cocok dengan nota memindahkan potongannya ke rekening bank, tanggal nota tetap (`notaFromBank`/`expenseFromBank`). Setting `nota_account_id` = rekening bank yang dipotong langsung tanpa Kas Kecil (`KasKecil::bankAccount`; kolom `kas_kecil_id` lalu berisi rekening bank itu); transfer petty cash di mutasi hanya ditandai
 
 ## File Locations

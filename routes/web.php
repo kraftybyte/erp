@@ -64,11 +64,13 @@ Route::get('/import-template/{type}', function (ItemImportTemplate $template, st
 Route::middleware(['auth', 'throttle:pdf-downloads'])->group(function () {
     Route::get('/faktur/{bulan}/excel', [FakturController::class, 'excel'])
         ->where('bulan', '\d{4}-(0[1-9]|1[0-2])')->name('faktur.excel');
+    Route::get('/faktur/{bulan}/pdf', [FakturController::class, 'pdf'])
+        ->where('bulan', '\d{4}-(0[1-9]|1[0-2])')->name('faktur.pdf');
     Route::get('/faktur/{bulan}/zip', [FakturController::class, 'zip'])
         ->where('bulan', '\d{4}-(0[1-9]|1[0-2])')->name('faktur.zip');
 });
 
-// Daftar penyusutan aset satu tahun buku (Excel).
+// Daftar penyusutan aset satu tahun buku (Excel, atau PDF dengan ?format=pdf).
 Route::get('/aset/penyusutan/{tahun}', AssetDepreciationController::class)
     ->whereNumber('tahun')->middleware(['auth', 'throttle:pdf-downloads'])->name('asset.depreciation');
 

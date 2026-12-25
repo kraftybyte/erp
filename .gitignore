@@ -54,3 +54,6 @@ backup-*.tar.gz
 *.sql
 *.sql.gz
 /storage/app/backup/
+
+# Font export PDF, dibuat ulang DomPDF dari resources/fonts
+/storage/fonts/figtree_*

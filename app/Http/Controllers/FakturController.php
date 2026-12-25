@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Services\FakturCollector;
+use App\Services\ReportPdfBuilder;
 use App\Services\ReportPeriod;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -21,6 +23,13 @@ class FakturController extends Controller
         return response()
             ->download($faktur->excel(self::period($bulan)), "faktur-{$bulan}.xlsx")
             ->deleteFileAfterSend();
+    }
+
+    public function pdf(ReportPdfBuilder $report, string $bulan): Response
+    {
+        abort_unless(FakturCollector::visibleTo(auth()->user()), 403);
+
+        return $report->faktur(self::period($bulan))->download("faktur-{$bulan}.pdf");
     }
 
     public function zip(FakturCollector $faktur, string $bulan): BinaryFileResponse
