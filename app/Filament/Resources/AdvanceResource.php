@@ -423,41 +423,7 @@ class AdvanceResource extends Resource
                         !in_array($record->status, ['Sedang di-Realisasi User'])
                     ),
 
-
-                    Tables\Actions\Action::make('selesai')
-                        ->label('Selesaikan Advance')
-                        ->action(function ($record) {
-                            $service = new \App\Services\RealisasiService();
-
-                            // Ditolak dengan pesan; dulu exception membuat halaman error.
-                            $totalRealisasi = $service->getTotalRealisasi($record);
-                            $remaining = (float) $record->paid - $totalRealisasi;
-                            $refusal = match (true) {
-                                $remaining < 0 && !$record->overrunCleared() => 'Kelebihan realisasi belum disetujui Finance.',
-                                !$service->isReadyToClose($record)             => 'Realisasi belum sama dengan nominal yang dicairkan. Catat pengembalian sisa atau setujui kelebihannya dulu.',
-                                default                                         => null,
-                            };
-
-                            if ($refusal) {
-                                \Filament\Notifications\Notification::make()
-                                    ->title('Advance belum bisa diselesaikan')
-                                    ->body($refusal)
-                                    ->warning()
-                                    ->send();
-
-                                return;
-                            }
-
-                            // Finish the advance
-                            $service->finishAdvance($record);
-                        })
-                        ->requiresConfirmation()
-                        ->color('success')
-                        ->icon('heroicon-o-check-circle')
-                        ->hidden(fn($record) =>
-                        !Auth::user()?->can('restore_advance') ||
-                        !in_array($record->status, ['Sedang di-Realisasi User'])
-                    ),
+                    \App\Filament\Actions\FinishAdvanceAction::table(),
 
                     \App\Filament\Actions\ChangePaymentDateAction::table()
                         ->authorize(fn () => auth()->user()->can('restore_advance', Advance::class))

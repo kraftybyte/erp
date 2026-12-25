@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Helpers\Money;
 use App\Models\Advance;
 use App\Models\Realisasi;
 use App\Models\RealisasiItem;
@@ -609,38 +610,91 @@ class RealisasiService
     }
 
     /**
-     * Finish advance (mark as Selesai)
-     *
-     * @param Advance $advance
-     * @throws \InvalidArgumentException
+     * Alasan advance belum boleh ditutup, atau null. Plafon yang belum penuh
+     * bukan penghalang; yang menahan hanya nota yang belum beres dibayar atau
+     * disetujui, supaya utang ke karyawan tidak ikut tertutup.
      */
-    public function finishAdvance(Advance $advance): void
+    public function closeRefusal(Advance $advance): ?string
     {
-        // Validate advance is ready to close
-        if (!$this->isReadyToClose($advance)) {
-            throw new \InvalidArgumentException('Advance belum siap untuk diselesaikan.');
+        $evaluation = $this->evaluateStatus($advance);
+
+        return match (true) {
+            in_array($advance->status, [Advance::STATUS_PENDING, Advance::STATUS_DITOLAK, Advance::STATUS_SELESAI], true)
+                => 'Hanya advance yang sudah disetujui dan belum ditutup yang bisa diselesaikan.',
+            $evaluation['status'] === 'over_run' && ! $advance->overrunCleared()
+                => 'Kelebihan realisasi belum disetujui Finance.',
+            $evaluation['status'] === 'unpaid'
+                => 'Nota ' . Money::rupiah($evaluation['unpaid']) . ' belum dibayar ke pengaju. Bayar dulu, baru diselesaikan.',
+            default => null,
+        };
+    }
+
+    /** Isi konfirmasi sebelum ditutup: sisa plafon dan sisa uang yang belum ada notanya. */
+    public function closeSummary(Advance $advance): string
+    {
+        if ($refusal = $this->closeRefusal($advance)) {
+            return $refusal;
         }
 
-        // Validate user can finish
-        if (!$this->canUserFinish()) {
+        [$unused, $unreturned] = $this->leftovers($advance);
+
+        return implode(' ', array_filter([
+            $unused > 0 ? 'Plafon belum terpakai penuh, sisa ' . Money::rupiah($unused) . '.' : null,
+            $unreturned > 0 ? 'Dari yang sudah dibayar, ' . Money::rupiah($unreturned) . ' belum ada notanya dan tidak dicatat kembali ke rekening. Kalau uangnya dikembalikan, pakai "Catat Pengembalian Sisa" di halaman Realisasi.' : null,
+            'Setelah selesai, nota tidak bisa ditambah atau diubah lagi.',
+        ]));
+    }
+
+    /** @return array{0: float, 1: float} sisa plafon, dan sisa uang yang sudah dibayar tanpa nota */
+    private function leftovers(Advance $advance): array
+    {
+        $realized = $this->getTotalRealisasi($advance);
+        $left     = fn (float $amount) => $amount - $realized >= self::EXACT_MATCH_TOLERANCE ? round($amount - $realized, 2) : 0.0;
+
+        return [$left((float) $advance->amount), $left((float) $advance->paid)];
+    }
+
+    /**
+     * Finish advance (mark as Selesai). $early: boleh walau masih ada sisa yang
+     * belum direalisasi (tombol Selesaikan Advance); sisanya ditulis di catatan.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function finishAdvance(Advance $advance, bool $early = false, ?string $note = null): void
+    {
+        if (! $this->canUserFinish()) {
             throw new \InvalidArgumentException('Anda tidak memiliki izin untuk menyelesaikan advance.');
         }
 
-        $evaluation = $this->evaluateStatus($advance);
+        DB::transaction(function () use ($advance, $early, $note) {
+            // Dibaca ulang di bawah kunci: nota atau pembayaran bisa masuk saat konfirmasi terbuka.
+            $fresh = Advance::whereKey($advance->id)->lockForUpdate()->firstOrFail();
 
-        $notes = match ($evaluation['status']) {
-            'exact_match' => 'Exact Match - Tidak ada sisa',
-            'under_run' => 'Under-run - Sisa dikembalikan',
-            'over_run' => 'Over-run - Disetujui Finance',
-            default => 'Completed',
-        };
+            if ($early ? $refusal = $this->closeRefusal($fresh) : ! $this->isReadyToClose($fresh)) {
+                throw new \InvalidArgumentException($refusal ?? 'Advance belum siap untuk diselesaikan.');
+            }
 
-        $advance->update([
-            'status' => Advance::STATUS_SELESAI,
-            'realisasi_notes' => $notes,
-            'realisasi_at' => now(),
-            'realisasi_by' => Auth::user()?->id,
-        ]);
+            [$unused, $unreturned] = $this->leftovers($fresh);
+
+            $fresh->update([
+                'status' => Advance::STATUS_SELESAI,
+                // Belum pernah dibayar: paid dipakai apa adanya, supaya laporan tidak menganggap plafonnya sudah keluar.
+                'pay_parallel' => $fresh->pay_parallel || ($fresh->status === Advance::STATUS_DISETUJUI && (float) $fresh->paid <= 0),
+                'realisasi_notes' => implode(' · ', array_filter([
+                    match (true) {
+                        $unreturned > 0 => 'Ditutup dengan sisa ' . Money::rupiah($unreturned) . ' tanpa nota, tidak dikembalikan',
+                        $unused > 0     => 'Ditutup, plafon tidak terpakai ' . Money::rupiah($unused),
+                        $this->evaluateStatus($fresh)['status'] === 'over_run' => 'Over-run - Disetujui Finance',
+                        default         => 'Exact Match - Tidak ada sisa',
+                    },
+                    trim((string) $note),
+                ])),
+                'realisasi_at' => now(),
+                'realisasi_by' => Auth::user()?->id,
+            ]);
+        });
+
+        $advance->refresh();
     }
 
     /**

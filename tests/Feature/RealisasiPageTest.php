@@ -125,7 +125,7 @@ class RealisasiPageTest extends TestCase
         $this->actingAs($this->user('Finance'));
         Livewire::test(RealisasiAdvance::class, ['record' => $advance->fresh()])
             ->assertActionVisible('return')
-            ->assertActionHidden('finish')
+            ->assertActionVisible('finish')
             ->assertActionHidden('approveOverrun')
             ->assertSeeHtml('wire:click="deleteBatch(');
     }
@@ -385,19 +385,61 @@ class RealisasiPageTest extends TestCase
             ->assertTableActionVisible('realisasi', $realisasi);
     }
 
-    public function test_selesaikan_dari_daftar_yang_belum_siap_memberi_pesan_bukan_error(): void
+    public function test_advance_bisa_diselesaikan_walau_plafon_belum_penuh(): void
     {
+        $owner = $this->user('Staff');
+        $list  = \App\Filament\Resources\AdvanceResource\Pages\ListAdvances::class;
         $this->actingAs($this->user('super_admin'));
-        $owner   = $this->user('Staff');
-        $advance = $this->advance($owner, 1_000_000);
-        app(RealisasiService::class)->createBatch($advance, ['uploaded_by' => $owner->id], [['name' => 'Bensin', 'quantity' => 1, 'price' => 400_000]]);
-        $advance->update(['status' => Advance::STATUS_REALIZED_USER]);
 
-        Livewire::test(\App\Filament\Resources\AdvanceResource\Pages\ListAdvances::class)
-            ->callTableAction('selesai', $advance)
-            ->assertNotified('Advance belum bisa diselesaikan');
+        // Dibayar di depan, sebagian belum ada notanya: ditutup dari daftar, saldo rekening tidak berubah.
+        $paid = $this->advance($owner, 1_000_000);
+        $this->batch($paid, 400_000);
+        $before = \App\Models\Transaction::count();
+        Livewire::test($list)->callTableAction('selesai', $paid->fresh(), ['note' => 'Project batal'])->assertNotified('Advance diselesaikan');
+        $this->assertSame([Advance::STATUS_SELESAI, 'Ditutup dengan sisa Rp 600.000 tanpa nota, tidak dikembalikan · Project batal'], [$paid->fresh()->status, $paid->fresh()->realisasi_notes]);
+        $this->assertSame($before, \App\Models\Transaction::count());
 
-        $this->assertSame(Advance::STATUS_REALIZED_USER, $advance->fresh()->status);
+        // Dibayar tapi tanpa nota sama sekali: dari halaman detail.
+        $empty = $this->advance($owner, 700_000);
+        Livewire::test(ViewAdvance::class, ['record' => $empty->getRouteKey()])->assertActionVisible('finish')->callAction('finish')->assertActionHidden('finish');
+        $this->assertSame(Advance::STATUS_SELESAI, $empty->fresh()->status);
+
+        // Disetujui, belum pernah dibayar: ditutup tanpa dihitung sebagai uang keluar.
+        $unused = $this->advance($owner, 900_000, status: Advance::STATUS_DISETUJUI);
+        Livewire::test($list)->callTableAction('selesai', $unused);
+        $this->assertSame(Advance::STATUS_SELESAI, $unused->fresh()->status);
+        $this->assertSame(0.0, app(\App\Services\FinanceOverview::class)->advanceRows(Advance::whereKey($unused->id))->sole()['disbursed']);
+
+        // Halaman Realisasi.
+        $running = $this->advance($owner, 500_000);
+        $this->batch($running, 100_000);
+        Livewire::test(RealisasiAdvance::class, ['record' => $running->fresh()])->callAction('finish')->assertRedirect('/admin/advances');
+        $this->assertSame(Advance::STATUS_SELESAI, $running->fresh()->status);
+    }
+
+    public function test_selesaikan_ditahan_bila_nota_belum_dibayar_atau_belum_disetujui(): void
+    {
+        $owner = $this->user('Staff');
+        $list  = \App\Filament\Resources\AdvanceResource\Pages\ListAdvances::class;
+        $this->actingAs($this->user('super_admin'));
+
+        $over = $this->advance($owner, 1_000_000);
+        $this->batch($over, 1_500_000);
+        // Bayar paralel: nota 300 rb, baru dibayar 100 rb.
+        $owed = $this->advance($owner, 1_000_000);
+        $owed->update(['pay_parallel' => true, 'paid' => 100_000]);
+        $this->batch($owed, 300_000);
+
+        foreach ([$over, $owed] as $advance) {
+            $status = $advance->fresh()->status;
+            Livewire::test($list)->callTableAction('selesai', $advance)->assertNotified('Advance belum bisa diselesaikan');
+            $this->assertSame($status, $advance->fresh()->status);
+            Livewire::test(ViewAdvance::class, ['record' => $advance->getRouteKey()])->assertActionHidden('finish');
+        }
+
+        $this->actingAs($owner);
+        $this->expectException(\InvalidArgumentException::class);
+        app(RealisasiService::class)->finishAdvance($this->advance($owner, 100_000), true);
     }
 
     // =================================================================
