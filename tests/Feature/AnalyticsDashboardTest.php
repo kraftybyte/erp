@@ -296,7 +296,7 @@ class AnalyticsDashboardTest extends TestCase
     {
         $this->asAdmin();
 
-        foreach (['overview', 'revenue', 'expenses', 'transactions', 'pipeline', 'projects', 'assets'] as $tab) {
+        foreach (['overview', 'revenue', 'expenses', 'projection', 'transactions', 'pipeline', 'projects', 'assets'] as $tab) {
             $page = Livewire::withQueryParams(['activeTab' => $tab])->test(AnalyticsDashboard::class)->assertOk();
 
             foreach (['today', 'this_week', 'last_month', 'this_quarter', 'this_year', 'this_month'] as $range) {

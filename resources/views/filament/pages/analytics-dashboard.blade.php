@@ -1217,6 +1217,15 @@ $rgba = function ($hex, $opacity) {
 
             <button
                 type="button"
+                wire:click="$set('activeTab', 'projection')"
+                class="tab-btn @if($activeTab === 'projection') active @endif"
+            >
+                <x-heroicon-o-calendar-days class="tab-icon" />
+                Proyeksi Advance
+            </button>
+
+            <button
+                type="button"
                 wire:click="$set('activeTab', 'transactions')"
                 class="tab-btn @if($activeTab === 'transactions') active @endif"
             >
@@ -1418,6 +1427,11 @@ $rgba = function ($hex, $opacity) {
                 'advanceOptions' => $this->getAdvanceOptions(),
                 'report'         => $advanceReport ? null : $this->getSpendingReport(),
             ])
+        @endif
+
+        {{-- PROYEKSI ADVANCE --}}
+        @if($activeTab === 'projection')
+            @include('filament.pages.partials.analytics-projection', ['data' => $this->getProjectionData()])
         @endif
 
         {{-- TRANSAKSI --}}
