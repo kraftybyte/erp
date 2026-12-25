@@ -185,52 +185,71 @@ class AssetDepreciation
     }
 
     /**
+     * Penyusutan tiap aset yang dimiliki (atau dilepas) pada satu tahun buku.
+     *
+     * @return array<int, array{asset: Asset, group: string, cost: float, before: float, depreciation: float, after: float, book: float, disposed: bool}>
+     */
+    public function yearRows(int $year): array
+    {
+        $endPrev = Carbon::create($year - 1, 12, 1);
+        $endYear = Carbon::create($year, 12, 1);
+
+        return Asset::query()
+            ->whereDate('tanggal_pembelian', '<=', "{$year}-12-31")
+            ->where(fn ($q) => $q->whereNull('tanggal_dilepas')->orWhereYear('tanggal_dilepas', '>=', $year))
+            ->orderBy('tanggal_pembelian')
+            ->orderBy('id')
+            ->get()
+            ->map(function (Asset $asset) use ($endPrev, $endYear) {
+                $before = $this->at($asset, $endPrev);
+                $after  = $this->at($asset, $endYear);
+                $start  = $before['status'] === 'belum_dibeli' ? 0.0 : $before['accumulated'];
+
+                return [
+                    'asset'        => $asset,
+                    'group'        => self::GROUPS[$asset->kelompok_harta]['label'] ?? 'BELUM DIISI',
+                    'cost'         => (float) $asset->harga_barang,
+                    'before'       => $start,
+                    'depreciation' => $after['accumulated'] - $start,
+                    'after'        => $after['accumulated'],
+                    'book'         => $after['book'],
+                    // Yang dilepas tahun ini bukan milik lagi di akhir tahun.
+                    'disposed'     => $after['status'] === 'dilepas',
+                ];
+            })
+            ->all();
+    }
+
+    /**
      * Daftar penyusutan satu tahun buku (untuk akuntan / lampiran SPT).
      *
      * @return string path file sementara; pemanggil yang menghapusnya
      */
     public function excel(int $year): string
     {
-        $endPrev = Carbon::create($year - 1, 12, 1);
-        $endYear = Carbon::create($year, 12, 1);
-        $rows    = [];
-        $totals  = [0.0, 0.0, 0.0, 0.0];
-        $owned   = 0.0;
+        $rows   = [];
+        $totals = [0.0, 0.0, 0.0, 0.0];
+        $owned  = 0.0;
 
-        $assets = Asset::query()
-            ->whereDate('tanggal_pembelian', '<=', "{$year}-12-31")
-            ->where(fn ($q) => $q->whereNull('tanggal_dilepas')->orWhereYear('tanggal_dilepas', '>=', $year))
-            ->orderBy('tanggal_pembelian')
-            ->orderBy('id')
-            ->get();
-
-        foreach ($assets as $i => $asset) {
-            $before = $this->at($asset, $endPrev);
-            $after  = $this->at($asset, $endYear);
-
-            $values = [
-                (float) $asset->harga_barang,
-                $before['status'] === 'belum_dibeli' ? 0.0 : $before['accumulated'],
-                $after['accumulated'] - ($before['status'] === 'belum_dibeli' ? 0.0 : $before['accumulated']),
-                $after['accumulated'],
-            ];
+        foreach ($this->yearRows($year) as $i => $row) {
+            $asset  = $row['asset'];
+            $values = [$row['cost'], $row['before'], $row['depreciation'], $row['after']];
 
             foreach ($values as $k => $value) {
                 $totals[$k] += $value;
             }
 
-            // Yang dilepas tahun ini bukan milik lagi di akhir tahun.
-            $owned += $after['status'] === 'dilepas' ? 0.0 : $after['book'];
+            $owned += $row['disposed'] ? 0.0 : $row['book'];
 
             $rows[] = [
                 $i + 1,
                 $asset->nama_barang,
                 $asset->uuid,
                 Carbon::parse($asset->tanggal_pembelian)->format('Y-m-d'),
-                self::GROUPS[$asset->kelompok_harta]['label'] ?? 'BELUM DIISI',
+                $row['group'],
                 self::METHODS[$asset->metode_penyusutan] ?? '-',
                 ...$values,
-                $after['book'],
+                $row['book'],
                 $asset->tanggal_dilepas ? 'Dilepas ' . Carbon::parse($asset->tanggal_dilepas)->format('Y-m-d') : null,
             ];
         }

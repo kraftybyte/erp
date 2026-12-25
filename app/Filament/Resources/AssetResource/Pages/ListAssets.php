@@ -24,7 +24,7 @@ class ListAssets extends ListRecords
                 ->color('gray')
                 ->visible(fn () => AssetDepreciation::visibleTo(auth()->user()))
                 ->modalHeading('Unduh daftar penyusutan')
-                ->modalDescription('Excel per aset: harga perolehan, akumulasi awal tahun, penyusutan tahun itu, dan nilai buku akhir tahun.')
+                ->modalDescription('Per aset: harga perolehan, akumulasi awal tahun, penyusutan tahun itu, dan nilai buku akhir tahun.')
                 ->modalSubmitActionLabel('Unduh')
                 ->form([
                     Forms\Components\Select::make('tahun')
@@ -32,8 +32,13 @@ class ListAssets extends ListRecords
                         ->options(fn () => collect(range(now()->year, now()->year - 6))->mapWithKeys(fn ($year) => [$year => $year]))
                         ->default(now()->year)
                         ->required(),
+                    Forms\Components\Radio::make('format')
+                        ->options(['pdf' => 'PDF', 'excel' => 'Excel'])
+                        ->default('pdf')
+                        ->inline()
+                        ->required(),
                 ])
-                ->action(fn (array $data) => redirect()->route('asset.depreciation', $data['tahun'])),
+                ->action(fn (array $data) => redirect()->route('asset.depreciation', ['tahun' => $data['tahun'], 'format' => $data['format']])),
             Actions\CreateAction::make(),
         ];
     }

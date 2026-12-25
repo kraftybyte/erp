@@ -2912,6 +2912,14 @@ class InvoiceResource extends BaseInvoiceResource
                             InvoiceExporter::class
                         ),
 
+                    Tables\Actions\BulkAction::make('export_selected_pdf')
+                        ->label('Export PDF')
+                        ->icon('heroicon-o-document-text')
+                        ->action(fn (\Illuminate\Database\Eloquent\Collection $records) => response()->streamDownload(
+                            fn () => print(app(\App\Services\ReportPdfBuilder::class)->invoices($records, ['Invoice yang dipilih'])->output()),
+                            'Invoice ' . now()->format('Y-m-d') . '.pdf',
+                        )),
+
                     /*
                     |--------------------------------------------------------------------------
                     | CHANGE STATUS

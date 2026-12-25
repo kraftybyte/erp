@@ -334,6 +334,11 @@ class Faktur extends Page
     {
         return [
             $this->uploadFakturAction(),
+            Action::make('pdf')
+                ->label('Export PDF')
+                ->icon('heroicon-o-document-text')
+                ->color('gray')
+                ->url(fn () => route('faktur.pdf', $this->bulan)),
             Action::make('excel')
                 ->label('Unduh Excel')
                 ->icon('heroicon-o-table-cells')

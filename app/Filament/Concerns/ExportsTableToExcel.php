@@ -2,13 +2,15 @@
 
 namespace App\Filament\Concerns;
 
+use Barryvdh\DomPDF\PDF as DomPdf;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Tables\Filters\BaseFilter;
 use Filament\Tables\Filters\Indicator;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Tombol "Export Excel" di halaman daftar. Yang diekspor adalah baris yang
+ * Tombol "Export PDF" dan "Export Excel" di halaman daftar. Yang diekspor adalah baris yang
  * sedang tampil di tabel (filter, pencarian, urutan), bukan seluruh data.
  */
 trait ExportsTableToExcel
@@ -29,6 +31,23 @@ trait ExportsTableToExcel
                     $name . ' ' . now()->format('Y-m-d') . '.xlsx'
                 )
                 ->deleteFileAfterSend());
+    }
+
+    /**
+     * @param  Closure(\Illuminate\Database\Eloquent\Builder, array<int, string>): DomPdf  $build
+     */
+    protected function pdfExportAction(string $name, Closure $build): Action
+    {
+        return Action::make('exportPdf')
+            ->label('Export PDF')
+            ->icon('heroicon-o-document-text')
+            ->color('gray')
+            ->action(fn () => $this->downloadPdf($name, $build($this->getFilteredSortedTableQuery(), $this->activeFilterLabels())));
+    }
+
+    protected function downloadPdf(string $name, DomPdf $pdf): StreamedResponse
+    {
+        return response()->streamDownload(fn () => print($pdf->output()), $name . ' ' . now()->format('Y-m-d') . '.pdf');
     }
 
     /**

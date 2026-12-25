@@ -161,6 +161,12 @@ class FinanceBotPeriodTest extends TestCase
         $document = collect($request->data())->firstWhere('name', 'document');
         $this->assertSame('laporan-keuangan-2001-02-01_2001-02-28.xlsx', $document['filename']);
 
+        $pdf = collect(Http::recorded())->map(fn ($pair) => $pair[0])
+            ->filter(fn (Request $request) => str_ends_with($request->url(), '/sendDocument'))
+            ->map(fn (Request $request) => collect($request->data())->firstWhere('name', 'document'))->last();
+        $this->assertSame('laporan-keuangan-2001-02-01_2001-02-28.pdf', $pdf['filename']);
+        $this->assertStringStartsWith('%PDF', $pdf['contents']);
+
         $path = tempnam(sys_get_temp_dir(), 'tes-');
         file_put_contents($path, $document['contents']);
         $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($path);

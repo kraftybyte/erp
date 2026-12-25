@@ -9,6 +9,7 @@ use App\Models\Invoice;
 use App\Models\User;
 use App\Services\FinanceAdvisor;
 use App\Services\FinanceExport;
+use App\Services\ReportPdfBuilder;
 use App\Services\FinanceOverview;
 use App\Services\InvoicePayment;
 use App\Services\ReportPeriod;
@@ -848,12 +849,15 @@ class FinanceBot
                 "laporan-keuangan-{$suffix}.xlsx",
                 '📎 Laporan keuangan · ' . $period->label() . '. Sheet: Ringkasan, Invoice, Expense, Advance, Per Project.'
             );
+
+            file_put_contents($path, app(ReportPdfBuilder::class)->finance($period)->output());
+            $sent = $this->telegram->sendDocument($chatId, $path, "laporan-keuangan-{$suffix}.pdf", '📄 Versi PDF, siap dibaca atau diteruskan.') && $sent;
         } finally {
             @unlink($path);
         }
 
         if (! $sent) {
-            $this->telegram->sendMessage($chatId, 'File Excel gagal dikirim. Coba lagi sebentar.');
+            $this->telegram->sendMessage($chatId, 'File laporan gagal dikirim. Coba lagi sebentar.');
         }
     }
 
