@@ -14,6 +14,7 @@ use App\Models\RealisasiItem;
 use App\Models\Task;
 use App\Models\Transaction;
 use App\Helpers\Money;
+use App\Services\AdvanceProjection;
 use App\Services\FinanceOverview;
 use App\Services\MoneyFlow;
 use App\Services\ReportPeriod;
@@ -763,6 +764,21 @@ class AnalyticsDashboard extends Page
             'late'      => $rows->where('late', true)->count(),
             'by_status' => $rows->countBy('status')->sortDesc(),
             'money'     => $money !== null,
+        ];
+    }
+
+    /** Uang yang masih dibutuhkan advance, per bulan project selesai. Keadaan sekarang, tidak mengikuti periode. */
+    public function getProjectionData(): array
+    {
+        $groups = app(AdvanceProjection::class)->groups();
+        $unsure = [AdvanceProjection::LATE, AdvanceProjection::UNDATED];
+
+        return [
+            'groups' => $groups,
+            'now'    => AdvanceProjection::totals($groups->get(now()->format('Y-m'), collect())),
+            'dated'  => AdvanceProjection::totals($groups->except($unsure)->flatten(1)),
+            'unsure' => AdvanceProjection::totals($groups->only($unsure)->flatten(1)),
+            'all'    => AdvanceProjection::totals($groups->flatten(1)),
         ];
     }
 
