@@ -204,16 +204,8 @@ class RealisasiAdvance extends Page
                 ->visible(fn () => $financeOk() && $this->status === 'under_run')
                 ->action(fn () => $this->openReturnModal()),
 
-            Action::make('finish')
-                ->label('Selesaikan Advance')
-                ->color('success')
-                ->icon('heroicon-o-check-circle')
-                ->visible(fn () => $financeOk() && ($this->status === 'exact_match' || ($over() && $approved())))
-                ->requiresConfirmation()
-                ->modalHeading('Selesaikan advance ini?')
-                ->modalDescription('Status menjadi Selesai dan realisasinya tidak bisa diubah lagi.')
-                ->modalSubmitActionLabel('Selesaikan')
-                ->action(fn () => $this->finishAdvance()),
+            \App\Filament\Actions\FinishAdvanceAction::page($this->record)
+                ->after(fn () => $this->redirect('/admin/advances', navigate: true)),
 
             Action::make('addBatch')
                 ->label('Tambah Batch')
@@ -282,7 +274,7 @@ class RealisasiAdvance extends Page
             ],
             default => [
                 'color' => 'info', 'title' => 'Sisa ' . $rupiah($this->remaining) . ' belum direalisasi',
-                'body'  => 'Tambahkan batch untuk pengeluaran berikutnya, atau kembalikan sisanya ke Finance.',
+                'body'  => 'Tambahkan batch untuk pengeluaran berikutnya, kembalikan sisanya ke Finance, atau selesaikan advance ini kalau belanjanya sudah tidak ada.',
             ],
         };
     }
@@ -795,36 +787,6 @@ class RealisasiAdvance extends Page
     private function rupiahShort(float $amount): string
     {
         return 'Rp ' . number_format($amount, 0, ',', '.');
-    }
-
-    public function finishAdvance(): void
-    {
-        if ($this->refuseClosed()) {
-            return;
-        }
-
-        try {
-            $service = new RealisasiService();
-            $service->finishAdvance($this->record);
-            $this->record->refresh();
-            $this->refreshStats();
-
-            Notification::make()
-                ->title('Advance diselesaikan')
-                ->body('Status berubah menjadi Selesai.')
-                ->success()
-                ->icon('heroicon-o-check-circle')
-                ->send();
-
-            $this->redirect('/admin/advances', navigate: true);
-        } catch (\Exception $e) {
-            Notification::make()
-                ->title('Advance gagal diselesaikan')
-                ->body($e->getMessage())
-                ->danger()
-                ->icon('heroicon-o-x-circle')
-                ->send();
-        }
     }
 
     public function deleteFile(int $fileId): void

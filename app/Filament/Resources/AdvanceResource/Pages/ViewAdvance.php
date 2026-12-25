@@ -46,6 +46,8 @@ class ViewAdvance extends ViewRecord
                 ->color(fn () => $open() ? 'primary' : 'gray')
                 ->visible(fn () => $open() || $this->record->status === Advance::STATUS_SELESAI)
                 ->url(fn () => AdvanceResource::getUrl('realisasi', ['record' => $this->record])),
+
+            \App\Filament\Actions\FinishAdvanceAction::page($this->record),
         ];
     }
 
