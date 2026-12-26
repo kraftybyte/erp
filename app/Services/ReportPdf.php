@@ -7,6 +7,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as DomPdf;
 use Dompdf\Canvas;
 use Dompdf\FontMetrics;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -26,6 +27,9 @@ class ReportPdf
         // 2.000 baris butuh sekitar 300 MB dan belasan detik.
         ini_parse_quantity(ini_get('memory_limit')) > 0 && ini_parse_quantity(ini_get('memory_limit')) < 1024 ** 3 && ini_set('memory_limit', '1G');
         set_time_limit(180);
+
+        // DomPDF menyimpan font di sini; storage/ tidak ikut deploy, jadi foldernya bisa belum ada.
+        File::ensureDirectoryExists(config('dompdf.options.font_dir'));
 
         $pdf = Pdf::loadView('pdf.report', [
             'sections' => $sections,

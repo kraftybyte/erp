@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\ReportPdfBuilder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -103,6 +104,19 @@ class ReportPdfTest extends TestCase
         foreach (['/faktur/2001-02/pdf', '/aset/penyusutan/2026?format=pdf'] as $url) {
             $this->actingAs($this->user)->get($url)->assertOk()->assertHeader('content-type', 'application/pdf');
             $this->actingAs($this->user())->get($url)->assertForbidden();
+        }
+    }
+
+    public function test_folder_font_dibuat_bila_belum_ada_di_server(): void
+    {
+        $dir = sys_get_temp_dir() . '/font-' . Str::random(8);
+        config(['dompdf.options.font_dir' => $dir, 'dompdf.options.font_cache' => $dir]);
+
+        try {
+            $this->assertStringStartsWith('%PDF', app(ReportPdfBuilder::class)->depreciation(2026)->output());
+            $this->assertNotEmpty(glob($dir . '/figtree_*.ttf'));
+        } finally {
+            File::deleteDirectory($dir);
         }
     }
 
